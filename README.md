@@ -52,6 +52,12 @@ cmake --build build -j4
 ctest --test-dir build --output-on-failure
 ```
 
+If you need an explicit CUDA target instead of the default `native` detection:
+
+```bash
+cmake -S . -B build -DBTE_CUDA_ARCHITECTURES=89
+```
+
 ## CLI
 
 Current binaries:

@@ -14,6 +14,8 @@ namespace bte {
 
 namespace {
 
+constexpr int kQueryBlockSize = 128;
+
 void check_cuda(cudaError_t err, const char* what) {
   if (err != cudaSuccess) {
     throw std::runtime_error(std::string(what) + ": " + cudaGetErrorString(err));
@@ -44,6 +46,24 @@ __host__ __device__ inline double vec_norm(const Vec3& v) {
 
 __host__ __device__ inline double scalar_max(double a, double b) {
   return a > b ? a : b;
+}
+
+__host__ __device__ inline Vec3 component_mul(const Vec3& a, const Vec3& b) {
+  return Vec3(a.x * b.x, a.y * b.y, a.z * b.z);
+}
+
+__host__ __device__ inline Vec3 component_div(const Vec3& a, double s) {
+  return Vec3(a.x / s, a.y / s, a.z / s);
+}
+
+__host__ __device__ inline Mat3 component_mul(const Mat3& a, const Mat3& b) {
+  Mat3 out;
+  for (int i = 0; i < 3; ++i) {
+    for (int j = 0; j < 3; ++j) {
+      out[i][j] = a[i][j] * b[i][j];
+    }
+  }
+  return out;
 }
 
 __host__ __device__ inline BoundaryCacheQueryResult nearest_query_device(
@@ -122,17 +142,25 @@ __global__ void query_fields_monte_carlo_kernel(
     uint64_t seed,
     QueryOutput* outputs) {
   const int query_idx = blockIdx.x;
-  if (query_idx >= query_count || threadIdx.x != 0) {
+  if (query_idx >= query_count) {
     return;
   }
 
-  const Vec3 x = queries[query_idx].x;
-  Vec3 u_mean;
-  Vec3 u_m2;
-  Mat3 grad_mean;
-  Mat3 grad_m2;
+  __shared__ Vec3 shared_u_sum[kQueryBlockSize];
+  __shared__ Vec3 shared_u_sumsq[kQueryBlockSize];
+  __shared__ Mat3 shared_grad_sum[kQueryBlockSize];
+  __shared__ Mat3 shared_grad_sumsq[kQueryBlockSize];
+  __shared__ int shared_sample_count[kQueryBlockSize];
 
-  for (int s = 0; s < samples_per_query; ++s) {
+  const int lane = threadIdx.x;
+  const Vec3 x = queries[query_idx].x;
+  Vec3 u_sum;
+  Vec3 u_sumsq;
+  Mat3 grad_sum;
+  Mat3 grad_sumsq;
+  int valid_samples = 0;
+
+  for (int s = lane; s < samples_per_query; s += blockDim.x) {
     const uint64_t sample_seed =
         seed ^ (static_cast<uint64_t>(query_idx) * 0x9e3779b97f4a7c15ULL)
             ^ (static_cast<uint64_t>(s + 1) * 0xc2b2ae3d27d4eb4fULL);
@@ -160,31 +188,53 @@ __global__ void query_fields_monte_carlo_kernel(
         tensor3_times_vec(grad_x_T(x, source.y, source.normal, mat), u_boundary);
     const Mat3 grad_u_weighted = grad_u_sample * source.weight;
 
-    const int n = s + 1;
-    const Vec3 du = u_sample - u_mean;
-    u_mean += du / static_cast<double>(n);
-    const Vec3 du2 = u_sample - u_mean;
-    u_m2.x += du.x * du2.x;
-    u_m2.y += du.y * du2.y;
-    u_m2.z += du.z * du2.z;
+    u_sum += u_sample;
+    u_sumsq += component_mul(u_sample, u_sample);
+    grad_sum += grad_u_weighted;
+    grad_sumsq += component_mul(grad_u_weighted, grad_u_weighted);
+    ++valid_samples;
+  }
 
-    const Mat3 dg = grad_u_weighted - grad_mean;
-    grad_mean = grad_mean + dg / static_cast<double>(n);
-    const Mat3 dg2 = grad_u_weighted - grad_mean;
-    for (int i = 0; i < 3; ++i) {
-      for (int j = 0; j < 3; ++j) {
-        grad_m2[i][j] += dg[i][j] * dg2[i][j];
-      }
-    }
+  shared_u_sum[lane] = u_sum;
+  shared_u_sumsq[lane] = u_sumsq;
+  shared_grad_sum[lane] = grad_sum;
+  shared_grad_sumsq[lane] = grad_sumsq;
+  shared_sample_count[lane] = valid_samples;
+  __syncthreads();
+
+  if (lane != 0) {
+    return;
+  }
+
+  Vec3 total_u_sum;
+  Vec3 total_u_sumsq;
+  Mat3 total_grad_sum;
+  Mat3 total_grad_sumsq;
+  int total_samples = 0;
+  for (int t = 0; t < blockDim.x; ++t) {
+    total_u_sum += shared_u_sum[t];
+    total_u_sumsq += shared_u_sumsq[t];
+    total_grad_sum += shared_grad_sum[t];
+    total_grad_sumsq += shared_grad_sumsq[t];
+    total_samples += shared_sample_count[t];
   }
 
   QueryOutput out;
-  out.u_mean = u_mean;
-  if (samples_per_query > 1) {
-    out.u_var = (u_m2 / static_cast<double>(samples_per_query - 1)) / static_cast<double>(samples_per_query);
-    out.grad_u_var = (grad_m2 / static_cast<double>(samples_per_query - 1)) / static_cast<double>(samples_per_query);
+  if (total_samples > 0) {
+    const double n = static_cast<double>(total_samples);
+    out.u_mean = component_div(total_u_sum, n);
+    out.grad_u_mean = total_grad_sum / n;
   }
-  out.grad_u_mean = grad_mean;
+  if (total_samples > 1) {
+    const double n = static_cast<double>(total_samples);
+    const double denom = static_cast<double>(total_samples - 1) * n;
+    const Vec3 u_centered =
+        total_u_sumsq - component_div(component_mul(total_u_sum, total_u_sum), n);
+    const Mat3 grad_centered =
+        total_grad_sumsq - (1.0 / n) * component_mul(total_grad_sum, total_grad_sum);
+    out.u_var = component_div(u_centered, denom);
+    out.grad_u_var = grad_centered / denom;
+  }
   out.strain_mean = strain_from_grad_u(out.grad_u_mean);
   out.stress_mean = stress_from_grad_u(out.grad_u_mean, mat);
   out.von_mises_mean = von_mises_from_stress(out.stress_mean);
@@ -248,7 +298,7 @@ std::vector<QueryOutput> query_fields_monte_carlo(
       cudaMemcpyHostToDevice),
       "cudaMemcpy(d_samples)");
 
-  query_fields_monte_carlo_kernel<<<static_cast<int>(queries_host.size()), 1>>>(
+  query_fields_monte_carlo_kernel<<<static_cast<int>(queries_host.size()), kQueryBlockSize>>>(
       d_queries,
       static_cast<int>(queries_host.size()),
       d_cache,

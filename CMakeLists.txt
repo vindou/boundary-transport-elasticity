@@ -7,6 +7,8 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CUDA_STANDARD 17)
 set(CMAKE_CUDA_STANDARD_REQUIRED ON)
 
+set(BTE_CUDA_ARCHITECTURES "native" CACHE STRING "CUDA architectures for Boundary-Transport Elasticity targets")
+
 enable_testing()
 
 find_path(BTE_OCCT_INCLUDE_DIR TopoDS_Shape.hxx PATH_SUFFIXES opencascade)
@@ -64,7 +66,7 @@ set_target_properties(
   bte_kernels
   PROPERTIES
     CUDA_SEPARABLE_COMPILATION ON
-    CUDA_ARCHITECTURES 89
+    CUDA_ARCHITECTURES ${BTE_CUDA_ARCHITECTURES}
 )
 
 if(BTE_OCCT_FOUND)
@@ -115,7 +117,7 @@ set_target_properties(
   bte_kernel_tests
   PROPERTIES
     CUDA_SEPARABLE_COMPILATION ON
-    CUDA_ARCHITECTURES 89
+    CUDA_ARCHITECTURES ${BTE_CUDA_ARCHITECTURES}
 )
 
 add_test(NAME bte_kernel_tests COMMAND bte_kernel_tests)
@@ -128,7 +130,7 @@ set_target_properties(
   bte_benchmark
   PROPERTIES
     CUDA_SEPARABLE_COMPILATION ON
-    CUDA_ARCHITECTURES 89
+    CUDA_ARCHITECTURES ${BTE_CUDA_ARCHITECTURES}
 )
 
 add_executable(bte_solve cli/bte_solve.cpp)
@@ -137,7 +139,7 @@ set_target_properties(
   bte_solve
   PROPERTIES
     CUDA_SEPARABLE_COMPILATION ON
-    CUDA_ARCHITECTURES 89
+    CUDA_ARCHITECTURES ${BTE_CUDA_ARCHITECTURES}
 )
 
 add_executable(bte_query cli/bte_query.cpp)
@@ -146,7 +148,7 @@ set_target_properties(
   bte_query
   PROPERTIES
     CUDA_SEPARABLE_COMPILATION ON
-    CUDA_ARCHITECTURES 89
+    CUDA_ARCHITECTURES ${BTE_CUDA_ARCHITECTURES}
 )
 
 add_executable(bte_visualize cli/bte_visualize.cpp)
@@ -155,5 +157,5 @@ set_target_properties(
   bte_visualize
   PROPERTIES
     CUDA_SEPARABLE_COMPILATION ON
-    CUDA_ARCHITECTURES 89
+    CUDA_ARCHITECTURES ${BTE_CUDA_ARCHITECTURES}
 )
