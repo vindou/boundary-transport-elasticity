@@ -1,0 +1,43 @@
+geometry:
+  type: step
+  path: part.step
+
+material:
+  E: 1.0
+  nu: 0.3
+
+boundary_conditions:
+  - selector:
+      type: face_name
+      name: face_0
+    kind: dirichlet
+    value: [0, 0, 0]
+
+  - selector:
+      type: face_name
+      name: face_1
+    kind: neumann
+    value: [0, 0, -1]
+
+  - selector:
+      type: default
+    kind: neumann
+    value: [0, 0, 0]
+
+boundary_transport:
+  mode: stochastic_fixed_point
+  cache_sites: 20000
+  samples_per_site: 64
+  iterations: 20
+  relaxation: 0.2
+  seed: 1234
+  sample_buffer_size: 4096
+
+query:
+  samples_per_point: 2048
+  output:
+    - displacement
+    - strain
+    - stress
+    - von_mises
+    - variance

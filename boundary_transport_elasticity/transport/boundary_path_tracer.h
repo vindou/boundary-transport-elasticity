@@ -1,0 +1,51 @@
+#pragma once
+
+#include <cstdint>
+#include <vector>
+
+#include "boundary_transport_elasticity/cache/boundary_cache.h"
+#include "boundary_transport_elasticity/core/material.h"
+#include "boundary_transport_elasticity/geometry/boundary_sampler.h"
+
+namespace bte {
+
+enum BoundaryPathSamplingStrategy {
+  kBoundaryPathSampleArea = 0,
+  kBoundaryPathSampleDistanceWeighted = 1,
+};
+
+struct BoundaryPathTracerOptions {
+  int paths_per_site = 128;
+  int max_depth = 4;
+  int source_samples_per_b = 1;
+  uint64_t seed = 1;
+  int sample_buffer_size = 4096;
+  double russian_roulette_continue_probability = 0.8;
+  double dirichlet_impedance = 0.0;
+  double clamp_max_throughput = 0.0;
+  double cache_termination_radius = 0.0;
+  int cache_termination_min_sample_count = 0;
+  BoundaryPathSamplingStrategy sampling_strategy = kBoundaryPathSampleArea;
+  int distance_weight_candidate_count = 4;
+};
+
+struct BoundaryPathTracerStats {
+  double mean_response_norm = 0.0;
+  double mean_variance_norm = 0.0;
+  double mean_termination_depth = 0.0;
+  double cache_termination_fraction = 0.0;
+};
+
+struct BoundaryPathTracerResult {
+  BoundaryResponseCache cache;
+  BoundaryPathTracerStats stats;
+};
+
+BoundaryPathTracerResult trace_boundary_paths(
+    const BoundarySampler& sampler,
+    const BoundaryResponseCache& query_sites,
+    Material mat,
+    const BoundaryPathTracerOptions& options,
+    const BoundaryResponseCache* terminal_cache = nullptr);
+
+}  // namespace bte
