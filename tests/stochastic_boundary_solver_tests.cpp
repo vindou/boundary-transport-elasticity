@@ -1,4 +1,4 @@
-// Phase 2 tests for the least-squares boundary transport solver.
+// Phase 2 tests for the stochastic boundary transport fixed-point solver.
 //
 // These replace the v1 tests wholesale. The v1 tests asserted properties of the
 // old fixed-point update (variance drops with samples_per_site, relaxation damps
@@ -13,6 +13,7 @@
 // (near-singular quadrature, not the formulation and not the linear solve).
 
 #include <cmath>
+#include <stdexcept>
 #include <functional>
 #include <string>
 #include <vector>
@@ -140,7 +141,7 @@ void stochastic_solver_recovers_spherical_shell() {
 
   require(res.history.size() > 1, "Solver must record a convergence history");
   require(res.history.back().mean_residual_norm < 0.5 * res.history.front().mean_residual_norm,
-          "CGNR residual must decrease substantially");
+          "Transport fixed-point residual must decrease substantially");
 
   const auto& nodes = res.cache.entries();
   for (double r : {0.65, 0.75, 0.85}) {
@@ -154,6 +155,69 @@ void stochastic_solver_recovers_spherical_shell() {
             "Shell u_r vs Lame exceeded the currently achieved accuracy at r=" +
                 std::to_string(r) + " (rel err " + std::to_string(rel) + ")");
   }
+}
+
+
+// AGENTS.md 25.7 / Phase 3.7: a pure-Neumann problem has a 6-dimensional rigid-body
+// nullspace, so the displacement is only determined up to a rigid motion. The solver
+// must DETECT that and either project the modes out or fail loudly -- never silently
+// return a solution with an arbitrary rigid component.
+void solver_detects_pure_neumann_and_handles_the_rigid_nullspace() {
+  const Material mat{1.0, 0.3};
+  const BoundarySampler sampler = shell_sampler(0.5, 1.0, 0.1);
+  const BoundaryResponseCache cache =
+      BoundaryResponseCache::initialize_from_stratified(sampler, 500, 3u);
+
+  StochasticTransportOptions opt;
+  opt.iterations = 40;
+  opt.estimate_spectral_radius = false;
+  opt.backend = ComputeBackend::kCpu;
+
+  const auto res = solve_stochastic_boundary_transport_cpu(sampler, cache, mat, opt);
+  require(res.pure_neumann, "A traction-only shell must be detected as pure Neumann");
+  require(res.rigid_modes_projected, "The rigid modes must be projected out");
+
+  // After projection the solution must be orthogonal to every rigid mode, in the
+  // area-weighted inner product -- not merely zero-mean.
+  const auto& nd = res.cache.entries();
+  double wsum = 0.0;
+  Vec3 centroid;
+  for (const auto& e : nd) { wsum += e.weight; centroid += e.weight * e.y; }
+  centroid = centroid / wsum;
+
+  double scale = 0.0;
+  for (const auto& e : nd) scale += e.weight * norm_sq(e.q_mean);
+  scale = std::sqrt(scale);
+  require(scale > 0.0, "Solution must be nonzero");
+
+  for (int k = 0; k < 3; ++k) {
+    Vec3 ek; ek[k] = 1.0;
+    double t_proj = 0.0, r_proj = 0.0, t_norm = 0.0, r_norm = 0.0;
+    for (const auto& e : nd) {
+      const Vec3 d = e.y - centroid;
+      const Vec3 rot = cross(ek, d);
+      t_proj += e.weight * dot(e.q_mean, ek);
+      r_proj += e.weight * dot(e.q_mean, rot);
+      t_norm += e.weight * norm_sq(ek);
+      r_norm += e.weight * norm_sq(rot);
+    }
+    require(std::fabs(t_proj) / (std::sqrt(t_norm) * scale) < 1.0e-8,
+            "Solution must be orthogonal to rigid translation " + std::to_string(k));
+    require(std::fabs(r_proj) / (std::sqrt(r_norm) * scale) < 1.0e-8,
+            "Solution must be orthogonal to rigid rotation " + std::to_string(k));
+  }
+
+  // With projection disabled the solver must refuse rather than return an
+  // arbitrary rigid component.
+  StochasticTransportOptions strict = opt;
+  strict.remove_rigid_translation = false;
+  bool threw = false;
+  try {
+    solve_stochastic_boundary_transport_cpu(sampler, cache, mat, strict);
+  } catch (const std::exception&) {
+    threw = true;
+  }
+  require(threw, "Pure Neumann with rigid handling disabled must fail loudly");
 }
 
 }  // namespace bte::test

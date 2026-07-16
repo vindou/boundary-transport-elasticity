@@ -129,6 +129,7 @@ void boundary_cache_rbf_query_blends_local_sites();
 void transport_operator_annihilates_rigid_translation();
 void solver_flags_iid_nodes_divergent_and_stratified_nodes_convergent();
 void stochastic_solver_recovers_spherical_shell();
+void solver_detects_pure_neumann_and_handles_the_rigid_nullspace();
 void boundary_path_tracer_produces_finite_response();
 void boundary_path_tracer_cache_termination_reduces_variance();
 void throughput_clamping_is_off_by_default_and_reported_when_on();
@@ -202,6 +203,7 @@ int main() {
       {"transport_operator_annihilates_rigid_translation", transport_operator_annihilates_rigid_translation},
       {"solver_flags_iid_nodes_divergent_and_stratified_nodes_convergent", solver_flags_iid_nodes_divergent_and_stratified_nodes_convergent},
       {"stochastic_solver_recovers_spherical_shell", stochastic_solver_recovers_spherical_shell},
+      {"solver_detects_pure_neumann_and_handles_the_rigid_nullspace", solver_detects_pure_neumann_and_handles_the_rigid_nullspace},
       {"boundary_path_tracer_produces_finite_response", boundary_path_tracer_produces_finite_response},
       {"boundary_path_tracer_cache_termination_reduces_variance", boundary_path_tracer_cache_termination_reduces_variance},
       {"throughput_clamping_is_off_by_default_and_reported_when_on", throughput_clamping_is_off_by_default_and_reported_when_on},

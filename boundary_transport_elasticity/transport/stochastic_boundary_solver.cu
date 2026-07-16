@@ -20,6 +20,11 @@ namespace bte {
 double estimate_transport_spectral_radius(
     const std::vector<BoundaryCacheEntry>& nodes, const Material& mat, double omega,
     uint64_t seed, int iters);
+// Rigid-body nullspace handling, shared with the CPU driver so both backends treat
+// the pure-Neumann case identically.
+bool is_pure_neumann_nodes(const std::vector<BoundaryCacheEntry>& nodes);
+void project_out_rigid_modes_host(std::vector<Vec3>& u,
+                                  const std::vector<BoundaryCacheEntry>& nodes);
 
 namespace {
 
@@ -131,11 +136,18 @@ StochasticTransportResult solve_stochastic_boundary_transport_cuda(
 
   check_cuda(cudaMemcpy(u.data(), d_u, vbytes, cudaMemcpyDeviceToHost), "memcpy(u)");
 
-  if (options.remove_rigid_translation) {
-    Vec3 mean;
-    double wsum = 0.0;
-    for (int i = 0; i < n; ++i) { mean += host_nodes[i].weight * u[i]; wsum += host_nodes[i].weight; }
-    if (wsum > 0.0) { mean = mean / wsum; for (int i = 0; i < n; ++i) u[i] -= mean; }
+  result.pure_neumann = is_pure_neumann_nodes(host_nodes);
+  if (result.pure_neumann) {
+    if (options.remove_rigid_translation) {
+      project_out_rigid_modes_host(u, host_nodes);
+      result.rigid_modes_projected = true;
+    } else {
+      throw std::runtime_error(
+          "Pure-Neumann problem has a 6-dimensional rigid-body nullspace: the solution "
+          "is only determined up to a rigid motion. Enable "
+          "StochasticTransportOptions::remove_rigid_translation to project it out, or "
+          "supply Dirichlet data to pin the body.");
+    }
   }
 
   if (options.estimate_spectral_radius) {
