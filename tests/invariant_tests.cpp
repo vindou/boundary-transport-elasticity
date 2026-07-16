@@ -162,6 +162,73 @@ void traction_identity_box_interior_and_exterior() {
   require_close(int_out, Mat3(), 1.0e-9, "int T dS must equal 0 for exterior x (box)");
 }
 
+// Phase 2e: the analytic hypersingular kernel must match finite differences where FD
+// is still trustworthy (moderate R), and FD must be shown to fall apart at small R --
+// that contrast is the justification for the analytic form, so it is kept here.
+void analytic_grad_x_T_matches_fd_at_moderate_r_and_beats_it_near_field() {
+  const Material mat{1.0, 0.3};
+  const Vec3 y(0.0, 0.0, 0.0);
+  const Vec3 n_y = normalized(Vec3(0.2, -0.9, 0.3));
+
+  auto fd_grad_x_T = [&](const Vec3& x, double h) {
+    Tensor3 out;
+    for (int axis = 0; axis < 3; ++axis) {
+      Vec3 step;
+      step[axis] = h;
+      const Mat3 plus = kelvin_T(x + step, y, n_y, mat);
+      const Mat3 minus = kelvin_T(x - step, y, n_y, mat);
+      const Mat3 deriv = (plus - minus) / (2.0 * h);
+      for (int i = 0; i < 3; ++i)
+        for (int j = 0; j < 3; ++j) out(i, j, axis) = deriv[i][j];
+    }
+    return out;
+  };
+
+  // (1) Moderate R: FD with h=1e-6 is accurate, so it validates the analytic form.
+  {
+    const Vec3 x(0.8, -0.6, 0.4);  // R ~ 1.08
+    const Tensor3 analytic = grad_x_T(x, y, n_y, mat);
+    const Tensor3 fd = fd_grad_x_T(x, 1.0e-6);
+    const double scale = frobenius_norm(analytic);
+    require_close(analytic, fd, 1.0e-5 * scale,
+                  "Analytic grad_x_T must match finite differences at moderate R");
+  }
+
+  // (2) Near field: v1 used a FIXED h = 1e-6 regardless of R. That is accurate while
+  // h << R, but degrades as R approaches h -- and the near field is exactly where the
+  // boundary integrals live. At R = 1e-5 the fixed step is 10% of R, so its O((h/R)^2)
+  // truncation error is percent-level, while the analytic kernel is exact. A step
+  // scaled to R is the trustworthy reference here.
+  {
+    const Vec3 x(1.0e-5, 0.0, 0.0);  // R = 1e-5, so v1's h=1e-6 is 10% of R
+    const Tensor3 analytic = grad_x_T(x, y, n_y, mat);
+    const Tensor3 fd_fixed = fd_grad_x_T(x, 1.0e-6);       // v1's step
+    const Tensor3 fd_scaled = fd_grad_x_T(x, 1.0e-5 * 1.0e-3);  // h ~ R*1e-3
+    const double scale = frobenius_norm(analytic);
+    require(scale > 0.0, "grad_x_T must be nonzero near the source");
+
+    // The analytic form agrees with a properly scaled FD step...
+    Tensor3 d_ok;
+    for (int i = 0; i < 3; ++i)
+      for (int j = 0; j < 3; ++j)
+        for (int k = 0; k < 3; ++k) d_ok(i, j, k) = analytic(i, j, k) - fd_scaled(i, j, k);
+    const double err_scaled = frobenius_norm(d_ok) / scale;
+
+    // ...while v1's fixed h=1e-6 step is far worse at the same point.
+    Tensor3 d_bad;
+    for (int i = 0; i < 3; ++i)
+      for (int j = 0; j < 3; ++j)
+        for (int k = 0; k < 3; ++k) d_bad(i, j, k) = analytic(i, j, k) - fd_fixed(i, j, k);
+    const double err_fixed = frobenius_norm(d_bad) / scale;
+
+    require(err_scaled < 1.0e-3,
+            "Analytic grad_x_T must agree with a correctly scaled FD step near the source");
+    require(err_fixed > 10.0 * err_scaled,
+            "v1's fixed h=1e-6 FD step must be demonstrably worse near the source "
+            "(this is why grad_x_T is now analytic)");
+  }
+}
+
 void representation_formula_recovers_affine_field() {
   const Material mat{1.0, 0.3};
   Mat3 A;

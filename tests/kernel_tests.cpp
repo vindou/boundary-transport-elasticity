@@ -148,6 +148,7 @@ void query_and_visualization_exports_write_files();
 void traction_identity_sphere_interior_and_exterior();
 void traction_identity_box_interior_and_exterior();
 void representation_formula_recovers_affine_field();
+void analytic_grad_x_T_matches_fd_at_moderate_r_and_beats_it_near_field();
 
 // Phase 2a sampler gate (tests/sampler_moment_tests.cpp).
 void sampler_reproduces_sphere_area_moments();
@@ -177,6 +178,7 @@ int main() {
       {"traction_identity_sphere_interior_and_exterior", traction_identity_sphere_interior_and_exterior},
       {"traction_identity_box_interior_and_exterior", traction_identity_box_interior_and_exterior},
       {"representation_formula_recovers_affine_field", representation_formula_recovers_affine_field},
+      {"analytic_grad_x_T_matches_fd_at_moderate_r_and_beats_it_near_field", analytic_grad_x_T_matches_fd_at_moderate_r_and_beats_it_near_field},
       {"sampler_reproduces_sphere_area_moments", sampler_reproduces_sphere_area_moments},
       {"sampler_reproduces_box_area_moments", sampler_reproduces_box_area_moments},
       {"sampler_covers_every_box_face", sampler_covers_every_box_face},
