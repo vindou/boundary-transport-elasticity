@@ -177,11 +177,13 @@ BoundaryPathTracerResult trace_boundary_paths_cuda(
     result.stats.mean_variance_norm += stat.variance_norm;
     result.stats.mean_termination_depth += stat.termination_depth;
     result.stats.cache_termination_fraction += stat.cache_terminated;
+    result.stats.clamp_event_fraction += stat.clamp_events;
   }
   result.stats.mean_response_norm /= static_cast<double>(site_count);
   result.stats.mean_variance_norm /= static_cast<double>(site_count);
   result.stats.mean_termination_depth /= static_cast<double>(site_count);
   result.stats.cache_termination_fraction /= static_cast<double>(site_count);
+  result.stats.clamp_event_fraction /= static_cast<double>(site_count);
 
   cudaFree(d_sites);
   cudaFree(d_output);

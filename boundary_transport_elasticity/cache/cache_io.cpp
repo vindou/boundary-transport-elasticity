@@ -146,11 +146,13 @@ void export_query_results_csv(
   if (!out) {
     throw std::runtime_error("Failed to open query CSV output path: " + path);
   }
-  out << "x,y,z,ux,uy,uz,vm,confidence,varx,vary,varz\n";
+  out << "x,y,z,ux,uy,uz,vm,u_ci_lo,u_ci_hi,sample_count,truncated,varx,vary,varz\n";
   for (std::size_t i = 0; i < points.size(); ++i) {
     out << points[i].x << "," << points[i].y << "," << points[i].z << ","
         << outputs[i].u_mean.x << "," << outputs[i].u_mean.y << "," << outputs[i].u_mean.z << ","
-        << outputs[i].von_mises_mean << "," << outputs[i].confidence << ","
+        << outputs[i].von_mises_mean << "," << outputs[i].u_ci.lo << ","
+        << outputs[i].u_ci.hi << "," << outputs[i].sample_count << ","
+        << outputs[i].truncated_sample_count << ","
         << outputs[i].u_var.x << "," << outputs[i].u_var.y << "," << outputs[i].u_var.z << "\n";
   }
 }
@@ -167,11 +169,12 @@ void export_query_results_ply(
   out << "element vertex " << points.size() << "\n";
   out << "property float x\nproperty float y\nproperty float z\n";
   out << "property float ux\nproperty float uy\nproperty float uz\n";
-  out << "property float von_mises\nproperty float confidence\nend_header\n";
+  out << "property float von_mises\nproperty float u_ci_lo\nproperty float u_ci_hi\nend_header\n";
   for (std::size_t i = 0; i < points.size(); ++i) {
     out << points[i].x << " " << points[i].y << " " << points[i].z << " "
         << outputs[i].u_mean.x << " " << outputs[i].u_mean.y << " " << outputs[i].u_mean.z << " "
-        << outputs[i].von_mises_mean << " " << outputs[i].confidence << "\n";
+        << outputs[i].von_mises_mean << " " << outputs[i].u_ci.lo << " "
+        << outputs[i].u_ci.hi << "\n";
   }
 }
 

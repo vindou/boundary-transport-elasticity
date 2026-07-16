@@ -114,4 +114,37 @@ void boundary_path_tracer_cache_termination_reduces_variance() {
       "Cache-assisted termination should actually trigger on the test case");
 }
 
+
+// Throughput clamping is biased truncation, not variance reduction. It must be OFF by
+// default, and when enabled every clamp event must be counted and surfaced so the bias
+// is never silent (AGENTS.md 18; the v1 README advertised it as variance reduction).
+void throughput_clamping_is_off_by_default_and_reported_when_on() {
+  BoundarySampler sampler(make_mixed_bc_box_boundary_for_paths());
+  BoundaryResponseCache sites = BoundaryResponseCache::initialize_from_sampler(sampler, 24, 777);
+  const Material mat{1.0, 0.3};
+
+  BoundaryPathTracerOptions opts;
+  opts.paths_per_site = 64;
+  opts.max_depth = 4;
+  opts.source_samples_per_b = 1;
+  opts.seed = 31;
+  opts.sample_buffer_size = 512;
+  opts.russian_roulette_continue_probability = 0.9;
+  opts.backend = ComputeBackend::kCpu;
+
+  require(BoundaryPathTracerOptions{}.clamp_max_throughput == 0.0,
+          "Throughput clamping must default to OFF (it is biased truncation)");
+
+  const BoundaryPathTracerResult unclamped = trace_boundary_paths(sampler, sites, mat, opts);
+  require(unclamped.stats.clamp_event_fraction == 0.0,
+          "With clamping disabled no clamp events may be reported");
+
+  // A clamp threshold far below the natural throughput must actually bite, and the
+  // resulting bias must be visible in the stats rather than hidden.
+  opts.clamp_max_throughput = 1.0e-6;
+  const BoundaryPathTracerResult clamped = trace_boundary_paths(sampler, sites, mat, opts);
+  require(clamped.stats.clamp_event_fraction > 0.0,
+          "An aggressive clamp must report its clamp events as a bias diagnostic");
+}
+
 }  // namespace bte::test

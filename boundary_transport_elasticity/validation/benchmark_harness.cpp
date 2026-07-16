@@ -82,7 +82,10 @@ std::string attribute_failure(const std::vector<ValidationObservation>& observat
 QueryOutput kelvin_reference_solution(const KelvinReferenceCase& ref, Material mat) {
   QueryOutput out;
   out.u_mean = kelvin_U_cpu(ref.x, ref.y, mat) * ref.force;
-  out.confidence = 1.0;
+  // Analytic reference: exact, so the CI is zero-width and there are no MC samples.
+  out.sample_count = 0;
+  out.u_ci.lo = norm(out.u_mean);
+  out.u_ci.hi = norm(out.u_mean);
   return out;
 }
 
@@ -102,7 +105,10 @@ QueryOutput affine_reference_solution(const AffineReferenceCase& ref, Material m
               std::pow(out.stress_mean[0][1], 2.0) +
               std::pow(out.stress_mean[1][2], 2.0) +
               std::pow(out.stress_mean[0][2], 2.0)))));
-  out.confidence = 1.0;
+  // Analytic reference: exact, so the CI is zero-width and there are no MC samples.
+  out.sample_count = 0;
+  out.u_ci.lo = norm(out.u_mean);
+  out.u_ci.hi = norm(out.u_mean);
   return out;
 }
 
@@ -137,7 +143,10 @@ QueryOutput spherical_shell_reference_solution(const SphericalShellReferenceCase
           std::pow(sigma_rr - sigma_tt, 2.0) +
           std::pow(sigma_tt - sigma_tt, 2.0) +
           std::pow(sigma_tt - sigma_rr, 2.0)));
-  out.confidence = 1.0;
+  // Analytic reference: exact, so the CI is zero-width and there are no MC samples.
+  out.sample_count = 0;
+  out.u_ci.lo = norm(out.u_mean);
+  out.u_ci.hi = norm(out.u_mean);
   return out;
 }
 
@@ -246,7 +255,9 @@ std::vector<ExternalFemSample> load_external_fem_reference_csv(const std::string
     sample.reference.stress_mean[1][1] = std::stod(cols[7]);
     sample.reference.stress_mean[2][2] = std::stod(cols[8]);
     sample.reference.von_mises_mean = std::stod(cols[9]);
-    sample.reference.confidence = 1.0;
+    sample.reference.sample_count = 0;
+    sample.reference.u_ci.lo = norm(sample.reference.u_mean);
+    sample.reference.u_ci.hi = norm(sample.reference.u_mean);
     samples.push_back(sample);
   }
   return samples;

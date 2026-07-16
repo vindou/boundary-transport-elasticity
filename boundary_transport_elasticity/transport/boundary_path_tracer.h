@@ -23,6 +23,10 @@ struct BoundaryPathTracerOptions {
   int sample_buffer_size = 4096;
   double russian_roulette_continue_probability = 0.8;
   double dirichlet_impedance = 0.0;
+  // Throughput clamping is BIASED TRUNCATION, not variance reduction (the README
+  // called it the latter; AGENTS.md 18 permits it only as a debug feature). It is off
+  // by default (0.0 = disabled). When enabled, every clamp event is counted and
+  // surfaced in BoundaryPathTracerStats::clamp_event_fraction as a bias diagnostic.
   double clamp_max_throughput = 0.0;
   double cache_termination_radius = 0.0;
   int cache_termination_min_sample_count = 0;
@@ -36,6 +40,9 @@ struct BoundaryPathTracerStats {
   double mean_variance_norm = 0.0;
   double mean_termination_depth = 0.0;
   double cache_termination_fraction = 0.0;
+  // Bias diagnostic: mean number of throughput-clamp events per path. Any value > 0
+  // means the estimate is truncated and therefore biased.
+  double clamp_event_fraction = 0.0;
 };
 
 struct BoundaryPathTracerResult {

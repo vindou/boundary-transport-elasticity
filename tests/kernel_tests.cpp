@@ -131,6 +131,7 @@ void solver_flags_iid_nodes_divergent_and_stratified_nodes_convergent();
 void stochastic_solver_recovers_spherical_shell();
 void boundary_path_tracer_produces_finite_response();
 void boundary_path_tracer_cache_termination_reduces_variance();
+void throughput_clamping_is_off_by_default_and_reported_when_on();
 void field_query_returns_finite_outputs_for_batched_queries();
 void field_query_displacement_variance_drops_with_more_samples();
 void field_query_reports_usable_stress_away_from_boundary();
@@ -203,6 +204,7 @@ int main() {
       {"stochastic_solver_recovers_spherical_shell", stochastic_solver_recovers_spherical_shell},
       {"boundary_path_tracer_produces_finite_response", boundary_path_tracer_produces_finite_response},
       {"boundary_path_tracer_cache_termination_reduces_variance", boundary_path_tracer_cache_termination_reduces_variance},
+      {"throughput_clamping_is_off_by_default_and_reported_when_on", throughput_clamping_is_off_by_default_and_reported_when_on},
       {"field_query_returns_finite_outputs_for_batched_queries", field_query_returns_finite_outputs_for_batched_queries},
       {"field_query_displacement_variance_drops_with_more_samples", field_query_displacement_variance_drops_with_more_samples},
       {"field_query_reports_usable_stress_away_from_boundary", field_query_reports_usable_stress_away_from_boundary},

@@ -111,7 +111,7 @@ BTE_HD BTE_INLINE QueryOutput query_field_at_point(
   Vec3 u_sumsq;
   Mat3 grad_sum;
   Mat3 grad_sumsq;
-  int valid_samples = 0;
+  int truncated_samples = 0;
 
   for (int s = 0; s < samples_per_query; ++s) {
     const uint64_t sample_seed =
@@ -123,6 +123,10 @@ BTE_HD BTE_INLINE QueryOutput query_field_at_point(
     const BoundarySample source = samples[sample_index];
 
     if (query_vec_norm(x - source.y) < min_boundary_clearance) {
+      // TRUNCATE, do not reject: this sample contributes 0 but still counts in the
+      // denominator below. Dividing by the ACCEPTED count (v1) would estimate
+      // int_{Gamma\B} F dS / P(accept) -- inflated, and missing the near field.
+      ++truncated_samples;
       continue;
     }
 
@@ -145,12 +149,16 @@ BTE_HD BTE_INLINE QueryOutput query_field_at_point(
     u_sumsq += query_component_mul(u_sample, u_sample);
     grad_sum += grad_u_weighted;
     grad_sumsq += query_component_mul(grad_u_weighted, grad_u_weighted);
-    ++valid_samples;
   }
 
-  const int total_samples = valid_samples;
+  // Divide by ATTEMPTS, not by the accepted count: truncated samples contribute 0 to
+  // the sums but remain in the denominator, which is what makes this an unbiased
+  // estimator of the truncated integral.
+  const int total_samples = samples_per_query;
 
   QueryOutput out;
+  out.sample_count = total_samples;
+  out.truncated_sample_count = truncated_samples;
   if (total_samples > 0) {
     const double n = static_cast<double>(total_samples);
     out.u_mean = query_component_div(u_sum, n);
@@ -170,11 +178,15 @@ BTE_HD BTE_INLINE QueryOutput query_field_at_point(
   out.stress_mean = stress_from_grad_u(out.grad_u_mean, mat);
   out.von_mises_mean = query_von_mises_from_stress(out.stress_mean);
 
+  // A real 95% confidence interval on |u|, from the standard error of the mean.
+  // (v1 reported signal/(signal+stderr+eps), which is not a probability.)
   const double stderr_estimate =
       sqrt(query_scalar_max(out.u_var.x, 0.0) + query_scalar_max(out.u_var.y, 0.0) +
            query_scalar_max(out.u_var.z, 0.0));
   const double signal = query_vec_norm(out.u_mean);
-  out.confidence = signal / (signal + stderr_estimate + 1.0e-12);
+  const double half_width = 1.96 * stderr_estimate;
+  out.u_ci.lo = signal - half_width;
+  out.u_ci.hi = signal + half_width;
   return out;
 }
 

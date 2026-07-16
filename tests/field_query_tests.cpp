@@ -48,8 +48,20 @@ void field_query_returns_finite_outputs_for_batched_queries() {
   const std::vector<QueryOutput> outputs = query_fields_monte_carlo(queries, cache, sampler, mat, options);
   require(outputs.size() == queries.size(), "Field query should return one output per query point");
   for (const QueryOutput& out : outputs) {
-    require(std::isfinite(out.confidence), "Query confidence must be finite");
     require(std::isfinite(out.von_mises_mean), "Von Mises estimate must be finite");
+    // AGENTS.md 15/24.9: the estimate must carry its sample count, and the count must
+    // be the ATTEMPTED count (the estimator's denominator) -- not the accepted count,
+    // which is what made v1's clearance cut inflate the result by 1/P(accept).
+    require(out.sample_count == options.samples_per_query,
+            "Query must report the attempted sample count as its denominator");
+    require(out.truncated_sample_count >= 0 &&
+                out.truncated_sample_count <= out.sample_count,
+            "Truncated-sample count must be a subset of the attempts");
+    // The reported CI must be a real interval that brackets the estimate.
+    const double mag = norm(out.u_mean);
+    require(out.u_ci.lo <= mag + 1e-12 && out.u_ci.hi >= mag - 1e-12,
+            "The 95% CI must bracket |u_mean|");
+    require(out.u_ci.hi >= out.u_ci.lo, "CI must be well-ordered");
   }
 }
 
@@ -93,7 +105,12 @@ void field_query_reports_usable_stress_away_from_boundary() {
   const QueryOutput out =
       query_fields_monte_carlo({Vec3(0.5, 0.5, 0.5)}, cache, sampler, mat, options).front();
   require(std::isfinite(frobenius_norm(out.stress_mean)), "Interior stress estimate should be finite away from the boundary");
-  require(out.confidence >= 0.0 && out.confidence <= 1.0, "Confidence should lie in [0, 1]");
+  // The CI half-width must actually track the reported standard error, rather than
+  // being a heuristic like v1's signal/(signal+stderr+eps).
+  const double sigma = std::sqrt(std::max(0.0, out.u_var.x + out.u_var.y + out.u_var.z));
+  const double half_width = 0.5 * (out.u_ci.hi - out.u_ci.lo);
+  require_close(half_width, 1.96 * sigma, 1.0e-9 + 1.0e-6 * half_width,
+                "CI half-width must equal 1.96 * standard error");
 }
 
 }  // namespace bte::test

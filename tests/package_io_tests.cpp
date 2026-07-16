@@ -65,10 +65,12 @@ void query_and_visualization_exports_write_files() {
   std::vector<QueryOutput> outputs(2);
   outputs[0].u_mean = Vec3(1.0, 0.0, 0.0);
   outputs[0].von_mises_mean = 2.0;
-  outputs[0].confidence = 0.5;
+  outputs[0].sample_count = 128;
+  outputs[0].u_ci = Interval{0.9, 1.1};
   outputs[1].u_mean = Vec3(0.0, 1.0, 0.0);
   outputs[1].von_mises_mean = 3.0;
-  outputs[1].confidence = 0.75;
+  outputs[1].sample_count = 128;
+  outputs[1].u_ci = Interval{0.8, 1.2};
 
   export_query_results_csv(csv_path, points, outputs);
   export_query_results_ply(ply_path, points, outputs);

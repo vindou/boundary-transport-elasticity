@@ -32,6 +32,9 @@ struct DevicePathStats {
   double response_norm;
   double termination_depth;
   double cache_terminated;
+  // Bias diagnostic: throughput-clamp events per path. Clamping is biased
+  // truncation, not variance reduction, so any nonzero value must be surfaced.
+  double clamp_events;
 };
 
 BTE_HD BTE_INLINE double vec_norm(const Vec3& v) {
@@ -148,6 +151,7 @@ BTE_HD BTE_INLINE DevicePathStats trace_paths_at_site(
   (void)site_count;
 
   const BoundaryCacheEntry root = query_sites[site_idx];
+  double clamp_event_count = 0.0;
   Vec3 path_mean;
   Vec3 path_m2;
   double mean_depth = 0.0;
@@ -216,7 +220,9 @@ BTE_HD BTE_INLINE DevicePathStats trace_paths_at_site(
       if (clamp_max_throughput > 0.0) {
         const double tnorm = throughput_scale(throughput);
         if (tnorm > clamp_max_throughput) {
+          // BIASED TRUNCATION -- counted so it can be reported, never silent.
           throughput *= clamp_max_throughput / tnorm;
+          clamp_event_count += 1.0;
         }
       }
 
@@ -255,6 +261,7 @@ BTE_HD BTE_INLINE DevicePathStats trace_paths_at_site(
   stats.response_norm = vec_norm(out.q_mean);
   stats.termination_depth = mean_depth / static_cast<double>(paths_per_site);
   stats.cache_terminated = cache_terminated_count / static_cast<double>(paths_per_site);
+  stats.clamp_events = clamp_event_count / static_cast<double>(paths_per_site);
   return stats;
 }
 
