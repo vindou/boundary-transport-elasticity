@@ -28,12 +28,19 @@ BoundarySampler make_test_sampler() {
   return BoundarySampler(make_box_boundary(Vec3(-1, -1, -1), Vec3(1, 1, 1), bc));
 }
 
-double max_qmean_diff(const BoundaryResponseCache& a, const BoundaryResponseCache& b) {
+// RELATIVE difference. An absolute tolerance is meaningless here: the same absolute
+// gap can be machine-precision agreement on a small solution or total disagreement on
+// a large one. (Measured: CPU vs CUDA agree to ~1e-15 relative; the CUDA warp
+// reduction sums the O(N) site action in a different ORDER than the CPU's serial
+// loop, so bitwise equality is not expected -- only reassociation-level agreement.)
+double max_relative_qmean_diff(const BoundaryResponseCache& a, const BoundaryResponseCache& b) {
   double worst = 0.0;
+  double scale = 0.0;
   for (std::size_t i = 0; i < a.size(); ++i) {
     worst = std::max(worst, norm(a.entries()[i].q_mean - b.entries()[i].q_mean));
+    scale = std::max(scale, norm(a.entries()[i].q_mean));
   }
-  return worst;
+  return scale > 0.0 ? worst / scale : worst;
 }
 
 }  // namespace
@@ -54,8 +61,8 @@ void transport_cpu_cuda_parity() {
   opts.backend = ComputeBackend::kCuda;
   const auto gpu = solve_stochastic_boundary_transport(sampler, cache, mat, opts);
 
-  require_close(max_qmean_diff(cpu.cache, gpu.cache), 0.0, 1.0e-9,
-                "Transport CPU/CUDA q_mean must agree");
+  require_close(max_relative_qmean_diff(cpu.cache, gpu.cache), 0.0, 1.0e-12,
+                "Transport CPU/CUDA q_mean must agree to reassociation level");
 }
 
 void query_cpu_cuda_parity() {
@@ -104,8 +111,8 @@ void path_tracer_cpu_cuda_parity() {
   opts.backend = ComputeBackend::kCuda;
   const auto gpu = trace_boundary_paths(sampler, sites, mat, opts, nullptr);
 
-  require_close(max_qmean_diff(cpu.cache, gpu.cache), 0.0, 1.0e-9,
-                "Path tracer CPU/CUDA q_mean must agree");
+  require_close(max_relative_qmean_diff(cpu.cache, gpu.cache), 0.0, 1.0e-12,
+                "Path tracer CPU/CUDA q_mean must agree to reassociation level");
 }
 
 }  // namespace bte::test

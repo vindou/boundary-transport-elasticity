@@ -66,20 +66,48 @@ BTE_HD BTE_INLINE Vec3 apply_double_layer_at(
   return acc;
 }
 
-// One transport fixed-point update at node i:
-//     u_i <- u_i + omega * ( f_i - (L u)_i ),      omega = relaxation / c = 2*relaxation
-// This is the project's mandated form q = b + K q: with b = omega*f and
-// K = I - omega*L. Its fixed point is exactly L u = f. The rigid modes sit at
-// eigenvalue 1 (marginal, physically undetermined for pure Neumann); every other
-// mode contracts, PROVIDED the nodes are well separated. Purely random (iid) nodes
-// produce near-coincident pairs, and because T is O(1/R^2) a single collision blows
-// rho up to ~25 and the iteration diverges -- hence stratified node placement.
+// Diagonal block of the discrete subtracted operator at node i:
+//     D_i := sum_{j != i} w_j T(y_i, y_j, n_j)   ~   CPV int_Gamma T dS  =  -c(y_i) I
+// so  L_ii = -D_i  ~  c(y_i) I.
+//
+// This is the free term recovered NUMERICALLY, straight from the identity the whole
+// formulation rests on -- no solid-angle formula required. On a smooth patch it comes
+// out as ~ (1/2) I; at an edge or a corner it automatically takes the local value.
+// It does not depend on u, so the solver computes it once and reuses it.
+BTE_HD BTE_INLINE Mat3 diagonal_block_at(
+    const BoundaryCacheEntry* nodes, int n, int i, const Material& mat) {
+  const Vec3 yi = nodes[i].y;
+  Mat3 acc;
+  for (int j = 0; j < n; ++j) {
+    if (j == i) continue;
+    acc += nodes[j].weight * kelvin_T(yi, nodes[j].y, nodes[j].normal, mat);
+  }
+  return acc;
+}
+
+// One transport fixed-point update at node i, Jacobi-preconditioned:
+//     u_i <- u_i + relaxation * P_i ( f_i - (L u)_i ),      P_i = L_ii^{-1} = (-D_i)^{-1}
+//
+// This is the project's mandated form q = b + K q, with b = relaxation*P*f and
+// K = I - relaxation*P*L; its fixed point is exactly L u = f, unchanged.
+//
+// Why precondition rather than use a scalar omega: the natural step is omega = 1/c,
+// and c = 1/2 ONLY on a smooth boundary. A cube has edges and corners where c is the
+// local solid-angle fraction, so a single scalar omega tuned for c = 1/2 over-relaxes
+// those nodes and the iteration diverges (measured rho = 4.41 on a box, vs 0.987 on a
+// sphere shell). P_i = L_ii^{-1} reduces to 2I on smooth patches -- reproducing the
+// old omega = 2 exactly -- and adapts by itself at corners.
+//
+// The rigid modes sit at eigenvalue 1 (marginal; physically undetermined for pure
+// Neumann). Every other mode contracts PROVIDED the nodes are well separated: purely
+// random (iid) sampling produces near-coincident pairs, and because T is O(1/R^2) one
+// collision blows rho up to ~25. Hence stratified node placement.
 BTE_HD BTE_INLINE Vec3 transport_fixed_point_update(
     const BoundaryCacheEntry* nodes, int n, int i, const Vec3* u, const Vec3* f,
-    const Material& mat, double omega, Vec3* residual_out) {
+    const Mat3* precond, const Material& mat, double relaxation, Vec3* residual_out) {
   const Vec3 r = f[i] - apply_double_layer_at(nodes, n, i, u, mat);
   if (residual_out != nullptr) *residual_out = r;
-  return u[i] + omega * r;
+  return u[i] + relaxation * (precond[i] * r);
 }
 
 }  // namespace bte

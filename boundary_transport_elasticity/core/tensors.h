@@ -125,6 +125,31 @@ BTE_HD BTE_INLINE Mat3 outer(const Vec3& a, const Vec3& b) {
   return out;
 }
 
+BTE_HD BTE_INLINE double determinant(const Mat3& a) {
+  return a[0][0] * (a[1][1] * a[2][2] - a[1][2] * a[2][1]) -
+         a[0][1] * (a[1][0] * a[2][2] - a[1][2] * a[2][0]) +
+         a[0][2] * (a[1][0] * a[2][1] - a[1][1] * a[2][0]);
+}
+
+// Inverse via the adjugate. Returns `fallback` when the matrix is numerically
+// singular, so callers can degrade gracefully instead of producing NaNs.
+BTE_HD BTE_INLINE Mat3 inverse_or(const Mat3& a, const Mat3& fallback, double eps = 1.0e-14) {
+  const double det = determinant(a);
+  if (!(det > eps || det < -eps)) return fallback;
+  const double inv_det = 1.0 / det;
+  Mat3 out;
+  out[0][0] = (a[1][1] * a[2][2] - a[1][2] * a[2][1]) * inv_det;
+  out[0][1] = (a[0][2] * a[2][1] - a[0][1] * a[2][2]) * inv_det;
+  out[0][2] = (a[0][1] * a[1][2] - a[0][2] * a[1][1]) * inv_det;
+  out[1][0] = (a[1][2] * a[2][0] - a[1][0] * a[2][2]) * inv_det;
+  out[1][1] = (a[0][0] * a[2][2] - a[0][2] * a[2][0]) * inv_det;
+  out[1][2] = (a[0][2] * a[1][0] - a[0][0] * a[1][2]) * inv_det;
+  out[2][0] = (a[1][0] * a[2][1] - a[1][1] * a[2][0]) * inv_det;
+  out[2][1] = (a[0][1] * a[2][0] - a[0][0] * a[2][1]) * inv_det;
+  out[2][2] = (a[0][0] * a[1][1] - a[0][1] * a[1][0]) * inv_det;
+  return out;
+}
+
 BTE_HD BTE_INLINE double trace(const Mat3& a) {
   return a[0][0] + a[1][1] + a[2][2];
 }

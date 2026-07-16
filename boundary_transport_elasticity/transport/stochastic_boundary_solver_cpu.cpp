@@ -90,8 +90,8 @@ void project_out_rigid_modes_host(std::vector<Vec3>& u,
 // classic cause is iid sampling putting two nodes almost on top of each other,
 // which the O(1/R^2) traction kernel turns into an enormous coupling).
 double estimate_transport_spectral_radius(
-    const std::vector<BoundaryCacheEntry>& nodes, const Material& mat, double omega,
-    uint64_t seed, int iters) {
+    const std::vector<BoundaryCacheEntry>& nodes, const Material& mat,
+    const std::vector<Mat3>& precond, double relaxation, uint64_t seed, int iters) {
   const int n = static_cast<int>(nodes.size());
   std::vector<Vec3> v(static_cast<std::size_t>(n)), Lv(static_cast<std::size_t>(n));
   for (int i = 0; i < n; ++i) {
@@ -109,7 +109,7 @@ double estimate_transport_spectral_radius(
 #pragma omp parallel for schedule(static)
 #endif
     for (int i = 0; i < n; ++i) Lv[i] = apply_double_layer_at(nodes.data(), n, i, v.data(), mat);
-    for (int i = 0; i < n; ++i) v[i] = v[i] - omega * Lv[i];
+    for (int i = 0; i < n; ++i) v[i] = v[i] - relaxation * (precond[i] * Lv[i]);
     lambda = std::sqrt(dot_vecs(v, v));
   }
   return lambda;
@@ -131,8 +131,20 @@ StochasticTransportResult solve_stochastic_boundary_transport_cpu(
   if (n < 2) {
     throw std::invalid_argument("Boundary transport needs at least two cache nodes");
   }
-  // omega = relaxation / c, with c = 1/2 on a smooth boundary.
-  const double omega = 2.0 * options.relaxation;
+  // Jacobi preconditioner P_i = L_ii^{-1} = (-D_i)^{-1}: the free term c(y_i)
+  // recovered numerically, which is 1/2 on smooth patches and the local solid-angle
+  // value at edges/corners. Built once (it does not depend on u).
+  std::vector<Mat3> precond(static_cast<std::size_t>(n));
+  {
+    const Mat3 smooth_fallback = 2.0 * Mat3::identity();  // 1/c with c = 1/2
+#ifdef _OPENMP
+#pragma omp parallel for schedule(static)
+#endif
+    for (int i = 0; i < n; ++i) {
+      const Mat3 Lii = -1.0 * diagonal_block_at(nodes.data(), n, i, mat);
+      precond[i] = inverse_or(Lii, smooth_fallback);
+    }
+  }
 
   std::vector<Vec3> f(static_cast<std::size_t>(n));
   std::vector<Vec3> u(static_cast<std::size_t>(n));
@@ -161,7 +173,7 @@ StochasticTransportResult solve_stochastic_boundary_transport_cpu(
     for (int i = 0; i < n; ++i) {
       Vec3 r;
       u_next[i] = transport_fixed_point_update(nodes.data(), n, i, u.data(), f.data(),
-                                               mat, omega, &r);
+                                               precond.data(), mat, options.relaxation, &r);
       res[i] = r;
       const double rn = norm(r);
       rr += norm_sq(r);
@@ -195,8 +207,8 @@ StochasticTransportResult solve_stochastic_boundary_transport_cpu(
   }
 
   if (options.estimate_spectral_radius) {
-    result.spectral_radius =
-        estimate_transport_spectral_radius(nodes, mat, omega, options.seed, 40);
+    result.spectral_radius = estimate_transport_spectral_radius(
+        nodes, mat, precond, options.relaxation, options.seed, 40);
     // rho ~ 1 is the rigid-body mode and is expected; only flag a genuinely
     // amplifying operator.
     result.divergent = result.spectral_radius > 1.05;
