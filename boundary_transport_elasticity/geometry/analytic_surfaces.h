@@ -39,6 +39,7 @@ class PlaneFace final : public BoundaryFace {
   Vec2 uv_max() const override;
   SurfacePointEval eval(Vec2 uv) const override;
   Vec2 sample_uv(double u01, double v01) const override;
+  double sample_pdf(Vec2 uv) const override;
   Vec3 centroid() const override;
   FaceDescriptor descriptor() const override;
   const BoundaryCondition& boundary_condition() const override;
@@ -82,6 +83,7 @@ class SphereFace final : public BoundaryFace {
   Vec2 uv_max() const override;
   SurfacePointEval eval(Vec2 uv) const override;
   Vec2 sample_uv(double u01, double v01) const override;
+  double sample_pdf(Vec2 uv) const override;
   Vec3 centroid() const override;
   FaceDescriptor descriptor() const override;
   const BoundaryCondition& boundary_condition() const override;

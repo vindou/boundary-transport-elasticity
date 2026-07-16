@@ -2,26 +2,30 @@
 
 #include <algorithm>
 #include <limits>
-#include <random>
 #include <stdexcept>
+
+#include "boundary_transport_elasticity/core/mc_random.h"
 
 namespace bte {
 
 namespace {
 
-struct RandomPair {
-  double u0;
-  double u1;
+// Three INDEPENDENT uniforms derived from one integer seed via counter-based
+// hashing: one for face selection, two for the (u, v) parameter draw. v1 used a
+// std::mt19937_64 per sample and, worse, consumed the SAME uniform for both face
+// selection and the u parameter (leaving 5/6 of every face unsampled). Using
+// distinct hash dimensions removes both problems and is stateless / parallel-safe.
+struct RandomTriple {
+  double u_face;
+  double u_param;
+  double v_param;
 };
 
-RandomPair random_pair(uint64_t seed) {
-  std::mt19937_64 rng(seed);
-  std::uniform_real_distribution<double> dist(0.0, 1.0);
-  return RandomPair{dist(rng), dist(rng)};
-}
-
-double unit_pdf_density(Vec2 uv_min, Vec2 uv_max) {
-  return 1.0 / ((uv_max.x - uv_min.x) * (uv_max.y - uv_min.y));
+RandomTriple random_triple(uint64_t seed) {
+  return RandomTriple{
+      random_unit(stream_key(seed, 0, 0, 0, 0)),
+      random_unit(stream_key(seed, 0, 0, 0, 1)),
+      random_unit(stream_key(seed, 0, 0, 0, 2))};
 }
 
 }  // namespace
@@ -47,9 +51,9 @@ BoundarySampler::BoundarySampler(BoundaryRepresentation boundary) : boundary_(st
 BoundarySample BoundarySampler::build_sample(
     const BoundaryFace& face,
     Vec2 uv,
-    double face_probability,
-    double uv_probability_density) const {
+    double face_probability) const {
   const SurfacePointEval eval = face.eval(uv);
+  const double uv_probability_density = face.sample_pdf(uv);
   BoundarySample out;
   out.y = eval.y;
   out.normal = eval.normal;
@@ -93,34 +97,31 @@ const BoundaryFace& BoundarySampler::select_face_conditioned(Vec3 target, double
 }
 
 BoundarySample BoundarySampler::sample_boundary(uint64_t seed) const {
-  const RandomPair r = random_pair(seed);
-  const BoundaryFace& face = select_face_by_cdf(r.u0);
-  const Vec2 uv = face.sample_uv(r.u0, r.u1);
+  const RandomTriple r = random_triple(seed);
+  const BoundaryFace& face = select_face_by_cdf(r.u_face);
+  const Vec2 uv = face.sample_uv(r.u_param, r.v_param);
   const double face_probability = face.area() / total_area_;
-  const double uv_probability_density = unit_pdf_density(face.uv_min(), face.uv_max());
-  return build_sample(face, uv, face_probability, uv_probability_density);
+  return build_sample(face, uv, face_probability);
 }
 
 BoundarySample BoundarySampler::sample_boundary_conditioned(Vec3 target, uint64_t seed) const {
-  const RandomPair r = random_pair(seed);
-  const BoundaryFace& face = select_face_conditioned(target, r.u0);
+  const RandomTriple r = random_triple(seed);
+  const BoundaryFace& face = select_face_conditioned(target, r.u_face);
 
   double conditioned_total = 0.0;
   for (const auto& candidate : boundary_.faces) {
     conditioned_total += conditioned_face_probability(*candidate, target);
   }
   const double face_probability = conditioned_face_probability(face, target) / conditioned_total;
-  const Vec2 uv = face.sample_uv(r.u0, r.u1);
-  const double uv_probability_density = unit_pdf_density(face.uv_min(), face.uv_max());
-  return build_sample(face, uv, face_probability, uv_probability_density);
+  const Vec2 uv = face.sample_uv(r.u_param, r.v_param);
+  return build_sample(face, uv, face_probability);
 }
 
 BoundarySample BoundarySampler::eval_face_uv(int face_id, Vec2 uv) const {
   for (const auto& face : boundary_.faces) {
     if (face->face_id() == face_id) {
       const double face_probability = face->area() / total_area_;
-      const double uv_probability_density = unit_pdf_density(face->uv_min(), face->uv_max());
-      return build_sample(*face, uv, face_probability, uv_probability_density);
+      return build_sample(*face, uv, face_probability);
     }
   }
   throw std::out_of_range("Unknown face_id in eval_face_uv");

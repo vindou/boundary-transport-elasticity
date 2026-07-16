@@ -143,6 +143,7 @@ set(BTE_TEST_SOURCES
   tests/kernel_tests.cpp
   tests/boundary_sampler_tests.cpp
   tests/invariant_tests.cpp
+  tests/sampler_moment_tests.cpp
 )
 if(BTE_WITH_CUDA)
   list(APPEND BTE_TEST_SOURCES tests/kernel_cuda_tests.cu tests/backend_parity_tests.cpp)

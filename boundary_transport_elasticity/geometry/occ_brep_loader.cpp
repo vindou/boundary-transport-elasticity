@@ -68,6 +68,13 @@ class OccFace final : public BoundaryFace {
     return Vec2(u_min_ + (u_max_ - u_min_) * u01, v_min_ + (v_max_ - v_min_) * v01);
   }
 
+  // Uniform in the (u, v) parameter rectangle. For a general OCC surface the
+  // Jacobian varies, so this is a valid (if not variance-optimal) estimator: the
+  // weight jacobian(uv)/(p_face*sample_pdf) carries the exact measure factor.
+  double sample_pdf(Vec2 /*uv*/) const override {
+    return 1.0 / ((u_max_ - u_min_) * (v_max_ - v_min_));
+  }
+
   Vec3 centroid() const override {
     GProp_GProps props;
     BRepGProp::SurfaceProperties(face_, props);

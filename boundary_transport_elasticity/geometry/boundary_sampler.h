@@ -25,8 +25,7 @@ class BoundarySampler {
   BoundarySample build_sample(
       const BoundaryFace& face,
       Vec2 uv,
-      double face_probability,
-      double uv_probability_density) const;
+      double face_probability) const;
 
   const BoundaryFace& select_face_by_cdf(double u01) const;
   const BoundaryFace& select_face_conditioned(Vec3 target, double u01) const;

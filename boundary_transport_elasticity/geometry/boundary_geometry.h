@@ -65,7 +65,19 @@ class BoundaryFace {
   virtual Vec2 uv_min() const = 0;
   virtual Vec2 uv_max() const = 0;
   virtual SurfacePointEval eval(Vec2 uv) const = 0;
+
+  // Draw a parametric sample from this face's sampling distribution. The two
+  // arguments are independent uniforms in [0,1). Implementations may warp them
+  // (e.g. area-uniform theta on a sphere).
   virtual Vec2 sample_uv(double u01, double v01) const = 0;
+
+  // Density of the sampling distribution used by sample_uv(), evaluated at uv,
+  // with respect to the (u, v) PARAMETER measure du dv. This is the true pdf that
+  // matches sample_uv: the estimator weight is jacobian(uv) / (p_face * sample_pdf(uv)).
+  // Keeping the sampler and the density on one interface prevents the v1 bug of
+  // sampling area-uniform theta while dividing by a uniform-theta density.
+  virtual double sample_pdf(Vec2 uv) const = 0;
+
   virtual Vec3 centroid() const = 0;
   virtual FaceDescriptor descriptor() const = 0;
   virtual const BoundaryCondition& boundary_condition() const = 0;

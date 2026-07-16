@@ -85,6 +85,12 @@ Vec2 PlaneFace::sample_uv(double u01, double v01) const {
       uv_min_.y + (uv_max_.y - uv_min_.y) * v01);
 }
 
+// Uniform over the parameter rectangle: constant density 1/(du dv). The plane
+// Jacobian is constant, so uniform (u, v) sampling is already area-uniform.
+double PlaneFace::sample_pdf(Vec2 /*uv*/) const {
+  return 1.0 / ((uv_max_.x - uv_min_.x) * (uv_max_.y - uv_min_.y));
+}
+
 Vec3 PlaneFace::centroid() const {
   return eval(0.5 * (uv_min_ + uv_max_)).y;
 }
@@ -186,6 +192,20 @@ Vec2 SphereFace::sample_uv(double u01, double v01) const {
   const double cos_theta = cos_theta_min + (cos_theta_max - cos_theta_min) * v01;
   const double theta = std::acos(cos_theta);
   return Vec2(phi, theta);
+}
+
+// sample_uv draws phi uniformly and cos(theta) uniformly (area-uniform). The
+// density in the (phi, theta) PARAMETER measure is therefore
+//   p(phi, theta) = [1/dphi] * [sin(theta) / |d cos(theta)|],
+// because cos(theta) ~ U over [cos(theta_min), cos(theta_max)] pushes forward to
+// p(theta) = (1/|Delta cos theta|) * |d cos theta / d theta| = sin(theta)/|Delta cos theta|.
+// With this pdf the estimator weight jacobian/(p_face*p_uv) collapses to the
+// patch area (zero variance for F == 1), instead of the v1 23% bias.
+double SphereFace::sample_pdf(Vec2 uv) const {
+  const double dphi = uv_max_.x - uv_min_.x;
+  const double dcos = std::fabs(std::cos(uv_min_.y) - std::cos(uv_max_.y));
+  const double sin_theta = std::sin(uv.y);
+  return sin_theta / (dphi * dcos);
 }
 
 Vec3 SphereFace::centroid() const {

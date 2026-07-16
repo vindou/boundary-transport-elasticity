@@ -150,6 +150,12 @@ void traction_identity_sphere_interior_and_exterior();
 void traction_identity_box_interior_and_exterior();
 void representation_formula_recovers_affine_field();
 
+// Phase 2a sampler gate (tests/sampler_moment_tests.cpp).
+void sampler_reproduces_sphere_area_moments();
+void sampler_reproduces_box_area_moments();
+void sampler_covers_every_box_face();
+void sampler_pdf_matches_sampling_jacobian();
+
 #if defined(BTE_WITH_CUDA)
 // Solver-level CPU/GPU parity (tests/backend_parity_tests.cpp).
 void transport_cpu_cuda_parity();
@@ -172,6 +178,10 @@ int main() {
       {"traction_identity_sphere_interior_and_exterior", traction_identity_sphere_interior_and_exterior},
       {"traction_identity_box_interior_and_exterior", traction_identity_box_interior_and_exterior},
       {"representation_formula_recovers_affine_field", representation_formula_recovers_affine_field},
+      {"sampler_reproduces_sphere_area_moments", sampler_reproduces_sphere_area_moments},
+      {"sampler_reproduces_box_area_moments", sampler_reproduces_box_area_moments},
+      {"sampler_covers_every_box_face", sampler_covers_every_box_face},
+      {"sampler_pdf_matches_sampling_jacobian", sampler_pdf_matches_sampling_jacobian},
 #if defined(BTE_WITH_CUDA)
       {"cpu_cuda_match", cpu_cuda_match},
       {"transport_cpu_cuda_parity", transport_cpu_cuda_parity},
