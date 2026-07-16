@@ -160,8 +160,11 @@ Implemented:
 Planned but not fully implemented as first-class constructors in the current code surface:
 
 - cylinder
-- spherical shell convenience geometry
 - block with cylindrical hole convenience geometry
+
+`make_spherical_shell_boundary` now exists as a first-class constructor (the inner
+wall carries the -radial outward-solid normal, and `BoundaryCondition::pressure`
+gives `t_bar = -p*n`).
 
 These remain validation and packaging targets, but the present solver architecture does not require a mesh to support them once the corresponding CAD or analytic surface constructors are added.
 
@@ -180,12 +183,44 @@ See:
 - [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)
 - [docs/VALIDATION.md](docs/VALIDATION.md)
 
-## Known v1.0 Constraints
+## Known Constraints (v2, honest)
 
-- Dirichlet reaction traction is currently closed with a local impedance proxy inside the stochastic transport solver, not a final hypersingular exact closure.
-- `grad_x T` is currently finite-difference based, so stress queries should be treated as interior-only and not trusted directly on the boundary.
-- Path-tracing importance sampling is still conservative; the strongest variance-reduction mechanisms currently implemented are cache-assisted termination and throughput clamping.
-- STEP face selectors use generated names, not semantic CAD labels from upstream CAD systems.
+Fixed since v1 (with the test that now catches each):
+
+- The transport operator's **missing free term** is fixed. v1 evaluated the interior
+  representation formula at a boundary point (`c = 1` where the truth is `1/2`) and was
+  wrong by ~2x. v2 uses singularity subtraction, so `c` is exact without a principal
+  value. (`transport_operator_annihilates_rigid_translation`)
+- The **`dirichlet_impedance` penalty is deleted**. It only existed because `c` was
+  missing, and its spring constant came from cache-site spacing, so the answer never
+  stopped depending on discretization.
+- The **sampler bias is fixed**: v1 reused one variate for both face selection and the
+  `u` parameter (5/6 of every face unsampled) and divided by a uniform-`theta` density
+  while area-warping `theta` (23.4% sphere bias that did not shrink with N). The sphere
+  area estimator went 15.507 -> 4*pi exactly. (`sampler_reproduces_sphere_area_moments`)
+- The build **configures and tests without CUDA** (`-DBTE_WITH_CUDA=OFF`), and CPU/GPU
+  **solver** parity holds to 1e-9. CI runs the full CPU suite on every push.
+
+Still true / not yet fixed:
+
+- **The 2% spherical-shell accuracy bar is NOT met.** Worst interior `u_r` error is
+  **10.9% at N=8000** through the full solver. The cause is established as
+  near-singular quadrature — not the formulation and not the linear solve (a fully
+  converged deterministic solve still leaves 9.4% at 6400 nodes). Near-target
+  importance sampling (Phase 3) is a prerequisite for the target, not an optimization.
+  See [docs/VALIDATION.md](docs/VALIDATION.md).
+- **Mixed Dirichlet + Neumann problems are not supported.** The solve is pure-Neumann;
+  recovering the reaction traction on `Gamma_D` needs the traction BIE.
+- `grad_x T` is still finite-difference based, so stress queries are interior-only and
+  must not be trusted on the boundary.
+- The **path tracer is still the v1 estimator**: its best-of-k selection is biased
+  (argmax of k candidates weighted with the uniform pdf) and throughput clamping — which
+  is biased truncation, not variance reduction — is still on. Do not use it for results.
+- Field query still rejects samples inside `min_boundary_clearance` and divides by the
+  accepted count, which estimates `int_{Gamma\B} F dS / P(accept)`.
+- The transport sweep is still `O(N^2)`; warp-per-site, the precomputed sample->site
+  map, spatial acceleration and SoA layout (Phase 4) are not done.
+- STEP face selectors use generated names, not semantic CAD labels.
 
 ## Release Artifacts
 
