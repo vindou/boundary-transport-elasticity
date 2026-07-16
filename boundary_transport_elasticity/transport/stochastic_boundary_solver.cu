@@ -2,13 +2,24 @@
 
 #include <cuda_runtime.h>
 
-#include <algorithm>
+#include <cmath>
 #include <stdexcept>
 #include <vector>
 
-#include "boundary_transport_elasticity/transport/stochastic_boundary_kernels.h"
+#include "boundary_transport_elasticity/transport/boundary_operator.h"
+
+// CUDA driver for the stochastic boundary transport fixed point. One thread per
+// cache node; the O(N) per-node action (and hence the O(N^2) sweep) runs on the
+// device, and only the length-N residual crosses the bus per iteration for the
+// convergence check. Phase 4 moves the reduction on-device and adds a spatial
+// index so the sweep stops being O(N^2).
 
 namespace bte {
+
+// Declared in the CPU translation unit; reused here for the divergence diagnostic.
+double estimate_transport_spectral_radius(
+    const std::vector<BoundaryCacheEntry>& nodes, const Material& mat, double omega,
+    uint64_t seed, int iters);
 
 namespace {
 
@@ -18,130 +29,136 @@ void check_cuda(cudaError_t err, const char* what) {
   }
 }
 
-struct DeviceIterationStats {
-  double residual_norm;
-  double variance_norm;
-};
+__global__ void single_layer_kernel(
+    const BoundaryCacheEntry* nodes, int n, Material mat, Vec3* out) {
+  const int i = blockIdx.x * blockDim.x + threadIdx.x;
+  if (i >= n) return;
+  out[i] = single_layer_source_at(nodes, n, i, mat);
+}
 
-// One warp per cache site: lane 0 runs the shared per-site kernel. The transport
-// inner loop is inherently serial over samples (Welford accumulation), so the
-// warp-parallel reduction lands in Phase 4; for now this keeps a single source of
-// numerics with the CPU driver via stochastic_boundary_update_site().
-__global__ void stochastic_boundary_update_kernel(
-    const BoundaryCacheEntry* cache_old,
-    BoundaryCacheEntry* cache_new,
-    int cache_count,
-    const BoundarySample* sample_buffer,
-    int sample_buffer_count,
-    Material mat,
-    int samples_per_site,
-    double relaxation,
-    uint64_t seed,
-    double dirichlet_impedance,
-    DeviceIterationStats* stats_out) {
-  const int site_idx = blockIdx.x * blockDim.x + threadIdx.x;
-  if (site_idx >= cache_count) {
-    return;
-  }
-  const StochasticSiteResult r = stochastic_boundary_update_site(
-      cache_old, cache_count, site_idx, sample_buffer, sample_buffer_count, mat,
-      samples_per_site, relaxation, seed, dirichlet_impedance);
-  cache_new[site_idx] = r.updated;
-  stats_out[site_idx].residual_norm = r.residual_norm;
-  stats_out[site_idx].variance_norm = r.variance_norm;
+__global__ void transport_update_kernel(
+    const BoundaryCacheEntry* nodes, int n, const Vec3* u, const Vec3* f,
+    Material mat, double omega, Vec3* u_next, Vec3* residual) {
+  const int i = blockIdx.x * blockDim.x + threadIdx.x;
+  if (i >= n) return;
+  Vec3 r;
+  u_next[i] = transport_fixed_point_update(nodes, n, i, u, f, mat, omega, &r);
+  residual[i] = r;
+}
+
+double dot_vecs(const std::vector<Vec3>& a, const std::vector<Vec3>& b) {
+  double s = 0.0;
+  for (std::size_t i = 0; i < a.size(); ++i) s += dot(a[i], b[i]);
+  return s;
 }
 
 }  // namespace
 
 StochasticTransportResult solve_stochastic_boundary_transport_cuda(
-    const BoundarySampler& sampler,
+    const BoundarySampler& /*sampler*/,
     const BoundaryResponseCache& initial_cache,
     Material mat,
     const StochasticTransportOptions& options) {
-  if (options.iterations <= 0 || options.samples_per_site <= 0 ||
-      options.sample_buffer_size <= 0) {
-    throw std::invalid_argument(
-        "Transport options must use positive iteration and sample counts");
+  if (options.iterations <= 0) {
+    throw std::invalid_argument("Transport options must use a positive iteration count");
   }
   if (!(options.relaxation > 0.0 && options.relaxation <= 1.0)) {
     throw std::invalid_argument("Relaxation must lie in (0, 1]");
   }
+  const std::vector<BoundaryCacheEntry>& host_nodes = initial_cache.entries();
+  const int n = static_cast<int>(host_nodes.size());
+  if (n < 2) {
+    throw std::invalid_argument("Boundary transport needs at least two cache nodes");
+  }
+  const double omega = 2.0 * options.relaxation;
 
-  const std::vector<BoundarySample> sample_buffer_host =
-      sampler.generate_boundary_sample_buffer(options.seed, options.sample_buffer_size);
+  BoundaryCacheEntry* d_nodes = nullptr;
+  Vec3* d_f = nullptr;
+  Vec3* d_u = nullptr;
+  Vec3* d_u_next = nullptr;
+  Vec3* d_res = nullptr;
+  const std::size_t vbytes = sizeof(Vec3) * static_cast<std::size_t>(n);
+  check_cuda(cudaMalloc(&d_nodes, sizeof(BoundaryCacheEntry) * static_cast<std::size_t>(n)), "cudaMalloc(nodes)");
+  check_cuda(cudaMalloc(&d_f, vbytes), "cudaMalloc(f)");
+  check_cuda(cudaMalloc(&d_u, vbytes), "cudaMalloc(u)");
+  check_cuda(cudaMalloc(&d_u_next, vbytes), "cudaMalloc(u_next)");
+  check_cuda(cudaMalloc(&d_res, vbytes), "cudaMalloc(res)");
+  check_cuda(cudaMemcpy(d_nodes, host_nodes.data(),
+      sizeof(BoundaryCacheEntry) * static_cast<std::size_t>(n), cudaMemcpyHostToDevice), "memcpy(nodes)");
 
-  BoundaryCacheEntry* d_old = nullptr;
-  BoundaryCacheEntry* d_new = nullptr;
-  BoundarySample* d_samples = nullptr;
-  DeviceIterationStats* d_stats = nullptr;
+  std::vector<Vec3> u(static_cast<std::size_t>(n));
+  for (int i = 0; i < n; ++i) u[i] = host_nodes[i].q_mean;
+  check_cuda(cudaMemcpy(d_u, u.data(), vbytes, cudaMemcpyHostToDevice), "memcpy(u0)");
 
-  const int cache_count = static_cast<int>(initial_cache.size());
-  check_cuda(cudaMalloc(&d_old, sizeof(BoundaryCacheEntry) * static_cast<std::size_t>(cache_count)), "cudaMalloc(d_old)");
-  check_cuda(cudaMalloc(&d_new, sizeof(BoundaryCacheEntry) * static_cast<std::size_t>(cache_count)), "cudaMalloc(d_new)");
-  check_cuda(cudaMalloc(&d_samples, sizeof(BoundarySample) * sample_buffer_host.size()), "cudaMalloc(d_samples)");
-  check_cuda(cudaMalloc(&d_stats, sizeof(DeviceIterationStats) * static_cast<std::size_t>(cache_count)), "cudaMalloc(d_stats)");
+  const int block = 128;
+  const int grid = (n + block - 1) / block;
 
-  check_cuda(cudaMemcpy(d_old, initial_cache.entries().data(),
-      sizeof(BoundaryCacheEntry) * static_cast<std::size_t>(cache_count),
-      cudaMemcpyHostToDevice), "cudaMemcpy(d_old)");
-  check_cuda(cudaMemcpy(d_samples, sample_buffer_host.data(),
-      sizeof(BoundarySample) * sample_buffer_host.size(),
-      cudaMemcpyHostToDevice), "cudaMemcpy(d_samples)");
+  single_layer_kernel<<<grid, block>>>(d_nodes, n, mat, d_f);
+  check_cuda(cudaGetLastError(), "single_layer launch");
+  check_cuda(cudaDeviceSynchronize(), "single_layer sync");
 
-  std::vector<BoundaryCacheEntry> current_entries = initial_cache.entries();
-  std::vector<BoundaryCacheEntry> next_entries(static_cast<std::size_t>(cache_count));
-  std::vector<DeviceIterationStats> stats_host(static_cast<std::size_t>(cache_count));
-
-  const double dirichlet_impedance =
-      options.dirichlet_impedance > 0.0 ? options.dirichlet_impedance
-                                        : estimate_dirichlet_impedance(initial_cache, mat);
+  std::vector<Vec3> f(static_cast<std::size_t>(n));
+  check_cuda(cudaMemcpy(f.data(), d_f, vbytes, cudaMemcpyDeviceToHost), "memcpy(f)");
+  const double fnorm = std::sqrt(dot_vecs(f, f));
+  const double fnorm_safe = fnorm > 0.0 ? fnorm : 1.0;
 
   StochasticTransportResult result;
   result.cache = initial_cache;
   result.history.reserve(static_cast<std::size_t>(options.iterations));
 
-  const int block = 128;
-  const int grid = (cache_count + block - 1) / block;
+  std::vector<Vec3> res(static_cast<std::size_t>(n));
+  double rel_res = 0.0;
+  for (int k = 0; k < options.iterations; ++k) {
+    transport_update_kernel<<<grid, block>>>(d_nodes, n, d_u, d_f, mat, omega, d_u_next, d_res);
+    check_cuda(cudaGetLastError(), "transport_update launch");
+    check_cuda(cudaDeviceSynchronize(), "transport_update sync");
+    std::swap(d_u, d_u_next);
 
-  for (int iter = 0; iter < options.iterations; ++iter) {
-    stochastic_boundary_update_kernel<<<grid, block>>>(
-        d_old, d_new, cache_count, d_samples,
-        static_cast<int>(sample_buffer_host.size()), mat,
-        options.samples_per_site, options.relaxation,
-        options.seed + static_cast<uint64_t>(iter) * 104729ULL,
-        dirichlet_impedance, d_stats);
-    check_cuda(cudaGetLastError(), "stochastic_boundary_update_kernel launch");
-    check_cuda(cudaDeviceSynchronize(), "stochastic_boundary_update_kernel sync");
-
-    check_cuda(cudaMemcpy(next_entries.data(), d_new,
-        sizeof(BoundaryCacheEntry) * static_cast<std::size_t>(cache_count),
-        cudaMemcpyDeviceToHost), "cudaMemcpy(next_entries)");
-    check_cuda(cudaMemcpy(stats_host.data(), d_stats,
-        sizeof(DeviceIterationStats) * static_cast<std::size_t>(cache_count),
-        cudaMemcpyDeviceToHost), "cudaMemcpy(stats_host)");
-
-    StochasticTransportIterationStats iter_stats;
-    for (const DeviceIterationStats& s : stats_host) {
-      iter_stats.mean_residual_norm += s.residual_norm;
-      iter_stats.max_residual_norm = std::max(iter_stats.max_residual_norm, s.residual_norm);
-      iter_stats.mean_variance_norm += s.variance_norm;
+    check_cuda(cudaMemcpy(res.data(), d_res, vbytes, cudaMemcpyDeviceToHost), "memcpy(res)");
+    double rr = 0.0, rmax = 0.0;
+    for (int i = 0; i < n; ++i) {
+      const double rn = norm(res[i]);
+      rr += norm_sq(res[i]);
+      rmax = rmax > rn ? rmax : rn;
     }
-    iter_stats.mean_residual_norm /= static_cast<double>(cache_count);
-    iter_stats.mean_variance_norm /= static_cast<double>(cache_count);
-    result.history.push_back(iter_stats);
-
-    current_entries = next_entries;
-    check_cuda(cudaMemcpy(d_old, current_entries.data(),
-        sizeof(BoundaryCacheEntry) * static_cast<std::size_t>(cache_count),
-        cudaMemcpyHostToDevice), "cudaMemcpy(d_old iteration)");
+    rel_res = std::sqrt(rr) / fnorm_safe;
+    StochasticTransportIterationStats stats;
+    stats.mean_residual_norm = rel_res;
+    stats.max_residual_norm = rmax / fnorm_safe;
+    result.history.push_back(stats);
+    if (rel_res < options.tolerance) break;
   }
 
-  result.cache.replace_entries(std::move(current_entries));
+  check_cuda(cudaMemcpy(u.data(), d_u, vbytes, cudaMemcpyDeviceToHost), "memcpy(u)");
 
-  cudaFree(d_old);
-  cudaFree(d_new);
-  cudaFree(d_samples);
-  cudaFree(d_stats);
+  if (options.remove_rigid_translation) {
+    Vec3 mean;
+    double wsum = 0.0;
+    for (int i = 0; i < n; ++i) { mean += host_nodes[i].weight * u[i]; wsum += host_nodes[i].weight; }
+    if (wsum > 0.0) { mean = mean / wsum; for (int i = 0; i < n; ++i) u[i] -= mean; }
+  }
+
+  if (options.estimate_spectral_radius) {
+    result.spectral_radius =
+        estimate_transport_spectral_radius(host_nodes, mat, omega, options.seed, 40);
+    result.divergent = result.spectral_radius > 1.05;
+  }
+
+  std::vector<BoundaryCacheEntry> out = host_nodes;
+  for (int i = 0; i < n; ++i) {
+    out[i].q_mean = u[i];
+    out[i].sample_count = static_cast<int>(result.history.size());
+    out[i].residual_estimate = norm(res[i]);
+  }
+  result.cache.replace_entries(std::move(out));
+  result.final_relative_residual = rel_res;
+  result.converged = (rel_res < options.tolerance * 100.0) && !result.divergent;
+
+  cudaFree(d_nodes);
+  cudaFree(d_f);
+  cudaFree(d_u);
+  cudaFree(d_u_next);
+  cudaFree(d_res);
   return result;
 }
 

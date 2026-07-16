@@ -60,6 +60,9 @@ class PlaneFace final : public BoundaryFace {
 
 class SphereFace final : public BoundaryFace {
  public:
+  // outward_sign = +1 gives the outward (radial) normal (solid outside a solid
+  // ball); -1 gives the inward normal, used for the inner wall of a shell/cavity
+  // where the outward-solid normal points toward the centre.
   SphereFace(
       int face_id,
       std::string face_name,
@@ -67,14 +70,16 @@ class SphereFace final : public BoundaryFace {
       double radius,
       Vec2 uv_min,
       Vec2 uv_max,
-      BoundaryCondition bc);
+      BoundaryCondition bc,
+      double outward_sign = 1.0);
   SphereFace(
       int face_id,
       Vec3 center,
       double radius,
       Vec2 uv_min,
       Vec2 uv_max,
-      BoundaryCondition bc);
+      BoundaryCondition bc,
+      double outward_sign = 1.0);
 
   int face_id() const override;
   std::string face_name() const override;
@@ -98,8 +103,19 @@ class SphereFace final : public BoundaryFace {
   Vec2 uv_max_;
   BoundaryCondition bc_;
   double area_;
+  double outward_sign_;
 };
 
 BoundaryRepresentation make_box_boundary(Vec3 min_corner, Vec3 max_corner, BoundaryCondition bc);
+
+// Thick spherical shell a <= r <= b centred at `center`. Face 0 is the inner wall
+// (outward-solid normal = -radial), face 1 is the outer wall (+radial). The two
+// faces may carry different boundary conditions (e.g. inner pressure, outer free).
+BoundaryRepresentation make_spherical_shell_boundary(
+    Vec3 center,
+    double inner_radius,
+    double outer_radius,
+    BoundaryCondition inner_bc,
+    BoundaryCondition outer_bc);
 
 }  // namespace bte

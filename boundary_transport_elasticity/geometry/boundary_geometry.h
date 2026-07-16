@@ -30,6 +30,11 @@ struct BoundaryCondition {
   int bc_type = kBoundaryConditionNeumann;
   Vec3 prescribed_u = Vec3();
   Vec3 prescribed_t = Vec3();
+  // Uniform pressure load (Neumann). The effective traction at a boundary point is
+  // t_bar = prescribed_t - pressure * n(outward-solid), so a positive pressure
+  // pushes the solid outward. Baked into BoundarySample::prescribed_t at sampling
+  // time, where the per-point normal is known.
+  double pressure = 0.0;
 };
 
 struct SurfacePointEval {

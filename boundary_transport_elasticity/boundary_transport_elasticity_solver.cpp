@@ -72,7 +72,9 @@ void BoundaryTransportElasticitySolver::add_neumann_patch(
 
 void BoundaryTransportElasticitySolver::initialize_cache(int n_sites, uint64_t seed) {
   ensure_geometry_loaded();
-  cache_ = BoundaryResponseCache::initialize_from_sampler(sampler(), n_sites, seed);
+  // Stratified nodes: the least-squares boundary solve needs well-spaced
+  // collocation points (random nodes make the transport operator ill-conditioned).
+  cache_ = BoundaryResponseCache::initialize_from_stratified(sampler(), n_sites, seed);
   has_cache_ = true;
 }
 
@@ -80,13 +82,10 @@ void BoundaryTransportElasticitySolver::solve_boundary_transport(const Transport
   ensure_geometry_loaded();
   ensure_cache_initialized();
   if (opts.mode == kSolverTransportFixedPoint) {
-    StochasticTransportOptions fixed;
-    fixed.iterations = opts.iterations;
-    fixed.samples_per_site = opts.samples_per_site;
-    fixed.relaxation = opts.relaxation;
-    fixed.seed = opts.seed;
-    fixed.sample_buffer_size = opts.sample_buffer_size;
-    cache_ = solve_stochastic_boundary_transport(sampler(), cache_, material_, fixed).cache;
+    StochasticTransportOptions ls;
+    ls.iterations = opts.iterations;
+    ls.seed = opts.seed;
+    cache_ = solve_stochastic_boundary_transport(sampler(), cache_, material_, ls).cache;
     return;
   }
 

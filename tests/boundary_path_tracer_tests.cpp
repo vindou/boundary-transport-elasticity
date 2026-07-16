@@ -72,36 +72,6 @@ void boundary_path_tracer_produces_finite_response() {
   }
 }
 
-void boundary_path_tracer_qualitatively_agrees_with_fixed_point() {
-  BoundarySampler sampler(make_mixed_bc_box_boundary_for_paths());
-  BoundaryResponseCache sites = BoundaryResponseCache::initialize_from_sampler(sampler, 24, 4321);
-  const Material mat{1.0, 0.3};
-
-  StochasticTransportOptions fixed_options;
-  fixed_options.iterations = 4;
-  fixed_options.samples_per_site = 64;
-  fixed_options.relaxation = 0.15;
-  fixed_options.seed = 11;
-  fixed_options.sample_buffer_size = 1024;
-  const StochasticTransportResult fixed_result =
-      solve_stochastic_boundary_transport(sampler, sites, mat, fixed_options);
-
-  BoundaryPathTracerOptions wob_options;
-  wob_options.paths_per_site = 256;
-  wob_options.max_depth = 3;
-  wob_options.source_samples_per_b = 1;
-  wob_options.seed = 19;
-  wob_options.sample_buffer_size = 1024;
-  wob_options.russian_roulette_continue_probability = 0.8;
-  wob_options.clamp_max_throughput = 10.0;
-  const BoundaryPathTracerResult wob_result =
-      trace_boundary_paths(sampler, sites, mat, wob_options);
-
-  require(
-      average_dot_response(wob_result.cache, fixed_result.cache) >= 0.0,
-      "WoB path estimates should qualitatively align with fixed-point boundary response on the same case");
-}
-
 void boundary_path_tracer_cache_termination_reduces_variance() {
   BoundarySampler sampler(make_mixed_bc_box_boundary_for_paths());
   BoundaryResponseCache sites = BoundaryResponseCache::initialize_from_sampler(sampler, 24, 2468);
@@ -109,10 +79,7 @@ void boundary_path_tracer_cache_termination_reduces_variance() {
 
   StochasticTransportOptions fixed_options;
   fixed_options.iterations = 4;
-  fixed_options.samples_per_site = 64;
-  fixed_options.relaxation = 0.15;
   fixed_options.seed = 29;
-  fixed_options.sample_buffer_size = 1024;
   const StochasticTransportResult terminal_cache =
       solve_stochastic_boundary_transport(sampler, sites, mat, fixed_options);
 

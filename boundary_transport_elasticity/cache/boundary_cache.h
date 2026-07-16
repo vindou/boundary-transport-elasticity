@@ -21,9 +21,17 @@ struct BoundaryCacheEntry {
   Vec2 uv;
   int bc_type;
 
+  // Monte Carlo integration weight of this node (jacobian / pdf from the sampler).
+  // The boundary solve uses cache sites as collocation/quadrature nodes, so the
+  // discrete surface integral of F is  sum_i (weight_i / N) F_i.
+  double weight = 0.0;
+
   Vec3 q_mean;
+  Vec3 q_m2;       // Welford second-moment accumulator (AGENTS.md 12)
   Vec3 q_var;
   int sample_count;
+
+  double residual_estimate = 0.0;  // AGENTS.md 12
 
   Vec3 prescribed_u;
   Vec3 prescribed_t;
@@ -42,6 +50,14 @@ class BoundaryResponseCache {
   explicit BoundaryResponseCache(std::vector<BoundaryCacheEntry> entries);
 
   static BoundaryResponseCache initialize_from_sampler(
+      const BoundarySampler& sampler,
+      int cache_sites,
+      uint64_t seed);
+
+  // Stratified initialization: cache sites are well-spaced collocation nodes,
+  // each carrying its quadrature weight (area owned). Preferred for the boundary
+  // solve -- pure random nodes make the transport operator ill-conditioned.
+  static BoundaryResponseCache initialize_from_stratified(
       const BoundarySampler& sampler,
       int cache_sites,
       uint64_t seed);

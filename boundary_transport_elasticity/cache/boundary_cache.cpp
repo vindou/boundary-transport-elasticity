@@ -52,15 +52,53 @@ BoundaryResponseCache BoundaryResponseCache::initialize_from_sampler(
     entry.face_id = sample.face_id;
     entry.uv = sample.uv;
     entry.bc_type = sample.bc_type;
+    // Convert the Monte Carlo weight to a quadrature weight (area owned): with N
+    // iid nodes, sum_i (weight_i / N) F_i approximates the surface integral.
+    entry.weight = sample.weight / static_cast<double>(cache_sites);
     entry.q_mean = Vec3();
+    entry.q_m2 = Vec3();
     entry.q_var = Vec3();
     entry.sample_count = 0;
+    entry.residual_estimate = 0.0;
     entry.prescribed_u = sample.prescribed_u;
     entry.prescribed_t = sample.prescribed_t;
     out.entries_.push_back(entry);
     out.stats_.push_back(BoundaryCacheStats{Vec3(), Vec3(), 0});
   }
 
+  return out;
+}
+
+BoundaryResponseCache BoundaryResponseCache::initialize_from_stratified(
+    const BoundarySampler& sampler,
+    int cache_sites,
+    uint64_t seed) {
+  if (cache_sites <= 0) {
+    throw std::invalid_argument("cache_sites must be positive");
+  }
+  const std::vector<BoundarySample> samples =
+      sampler.generate_stratified_sample_buffer(seed, cache_sites);
+  BoundaryResponseCache out;
+  out.entries_.reserve(samples.size());
+  out.stats_.reserve(samples.size());
+  for (const BoundarySample& sample : samples) {
+    BoundaryCacheEntry entry;
+    entry.y = sample.y;
+    entry.normal = sample.normal;
+    entry.face_id = sample.face_id;
+    entry.uv = sample.uv;
+    entry.bc_type = sample.bc_type;
+    entry.weight = sample.weight;  // already the quadrature weight (area owned)
+    entry.q_mean = Vec3();
+    entry.q_m2 = Vec3();
+    entry.q_var = Vec3();
+    entry.sample_count = 0;
+    entry.residual_estimate = 0.0;
+    entry.prescribed_u = sample.prescribed_u;
+    entry.prescribed_t = sample.prescribed_t;
+    out.entries_.push_back(entry);
+    out.stats_.push_back(BoundaryCacheStats{Vec3(), Vec3(), 0});
+  }
   return out;
 }
 
@@ -76,11 +114,10 @@ void BoundaryResponseCache::replace_entries(std::vector<BoundaryCacheEntry> entr
     BoundaryCacheStats stats;
     stats.mean = entry.q_mean;
     stats.count = entry.sample_count;
-    if (entry.sample_count > 1) {
-      stats.m2 = entry.q_var * static_cast<double>(entry.sample_count - 1);
-    } else {
-      stats.m2 = Vec3();
-    }
+    // Use the stored Welford accumulator directly. v1 reconstructed m2 from
+    // q_var*(count-1) with a count accumulated across iterations, which was
+    // inconsistent (AGENTS.md 2.4); q_m2 is now carried explicitly.
+    stats.m2 = entry.q_m2;
     stats_.push_back(stats);
   }
 }
@@ -202,6 +239,7 @@ void BoundaryResponseCache::accumulate_sample(int index, Vec3 q_sample) {
   stats.m2.z += delta.z * delta2.z;
 
   entry.q_mean = stats.mean;
+  entry.q_m2 = stats.m2;
   entry.sample_count = stats.count;
   if (stats.count > 1) {
     entry.q_var = stats.m2 / static_cast<double>(stats.count - 1);

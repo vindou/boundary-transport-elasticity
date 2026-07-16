@@ -42,14 +42,12 @@ void transport_cpu_cuda_parity() {
   const BoundarySampler sampler = make_test_sampler();
   const Material mat{1.0, 0.3};
   const BoundaryResponseCache cache =
-      BoundaryResponseCache::initialize_from_sampler(sampler, 200, 7u);
+      BoundaryResponseCache::initialize_from_stratified(sampler, 200, 7u);
 
   StochasticTransportOptions opts;
-  opts.iterations = 4;
-  opts.samples_per_site = 24;
-  opts.relaxation = 0.3;
+  opts.iterations = 12;
+  opts.tolerance = 1.0e-12;
   opts.seed = 4242u;
-  opts.sample_buffer_size = 512;
 
   opts.backend = ComputeBackend::kCpu;
   const auto cpu = solve_stochastic_boundary_transport(sampler, cache, mat, opts);

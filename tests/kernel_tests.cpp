@@ -126,11 +126,10 @@ void boundary_cache_initializes_from_sampler_sites();
 void boundary_cache_tracks_mean_variance_and_sample_count();
 void boundary_cache_nearest_query_returns_closest_site();
 void boundary_cache_rbf_query_blends_local_sites();
-void stochastic_solver_updates_boundary_response_stably();
-void stochastic_solver_relaxation_stabilizes_basic_problem();
-void stochastic_solver_variance_drops_with_more_samples();
+void transport_operator_annihilates_rigid_translation();
+void solver_flags_iid_nodes_divergent_and_stratified_nodes_convergent();
+void stochastic_solver_recovers_spherical_shell();
 void boundary_path_tracer_produces_finite_response();
-void boundary_path_tracer_qualitatively_agrees_with_fixed_point();
 void boundary_path_tracer_cache_termination_reduces_variance();
 void field_query_returns_finite_outputs_for_batched_queries();
 void field_query_displacement_variance_drops_with_more_samples();
@@ -196,11 +195,10 @@ int main() {
       {"boundary_cache_tracks_mean_variance_and_sample_count", boundary_cache_tracks_mean_variance_and_sample_count},
       {"boundary_cache_nearest_query_returns_closest_site", boundary_cache_nearest_query_returns_closest_site},
       {"boundary_cache_rbf_query_blends_local_sites", boundary_cache_rbf_query_blends_local_sites},
-      {"stochastic_solver_updates_boundary_response_stably", stochastic_solver_updates_boundary_response_stably},
-      {"stochastic_solver_relaxation_stabilizes_basic_problem", stochastic_solver_relaxation_stabilizes_basic_problem},
-      {"stochastic_solver_variance_drops_with_more_samples", stochastic_solver_variance_drops_with_more_samples},
+      {"transport_operator_annihilates_rigid_translation", transport_operator_annihilates_rigid_translation},
+      {"solver_flags_iid_nodes_divergent_and_stratified_nodes_convergent", solver_flags_iid_nodes_divergent_and_stratified_nodes_convergent},
+      {"stochastic_solver_recovers_spherical_shell", stochastic_solver_recovers_spherical_shell},
       {"boundary_path_tracer_produces_finite_response", boundary_path_tracer_produces_finite_response},
-      {"boundary_path_tracer_qualitatively_agrees_with_fixed_point", boundary_path_tracer_qualitatively_agrees_with_fixed_point},
       {"boundary_path_tracer_cache_termination_reduces_variance", boundary_path_tracer_cache_termination_reduces_variance},
       {"field_query_returns_finite_outputs_for_batched_queries", field_query_returns_finite_outputs_for_batched_queries},
       {"field_query_displacement_variance_drops_with_more_samples", field_query_displacement_variance_drops_with_more_samples},

@@ -72,9 +72,12 @@ void save_boundary_cache_solution(
     e["face_id"] = entry.face_id;
     e["uv"] = encode_vec2(entry.uv);
     e["bc_type"] = entry.bc_type;
+    e["weight"] = entry.weight;
     e["q_mean"] = encode_vec3(entry.q_mean);
+    e["q_m2"] = encode_vec3(entry.q_m2);
     e["q_var"] = encode_vec3(entry.q_var);
     e["sample_count"] = entry.sample_count;
+    e["residual_estimate"] = entry.residual_estimate;
     e["prescribed_u"] = encode_vec3(entry.prescribed_u);
     e["prescribed_t"] = encode_vec3(entry.prescribed_t);
     root["cache_entries"].push_back(e);
@@ -122,9 +125,12 @@ void load_boundary_cache_solution(
     entry.face_id = e["face_id"].as<int>();
     entry.uv = decode_vec2(e["uv"]);
     entry.bc_type = e["bc_type"].as<int>();
+    entry.weight = e["weight"] ? e["weight"].as<double>() : 0.0;
     entry.q_mean = decode_vec3(e["q_mean"]);
+    entry.q_m2 = e["q_m2"] ? decode_vec3(e["q_m2"]) : Vec3();
     entry.q_var = decode_vec3(e["q_var"]);
     entry.sample_count = e["sample_count"].as<int>();
+    entry.residual_estimate = e["residual_estimate"] ? e["residual_estimate"].as<double>() : 0.0;
     entry.prescribed_u = decode_vec3(e["prescribed_u"]);
     entry.prescribed_t = decode_vec3(e["prescribed_t"]);
     entries.push_back(entry);

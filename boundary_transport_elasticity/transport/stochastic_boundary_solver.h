@@ -10,18 +10,34 @@
 
 namespace bte {
 
+// Options for the stochastic boundary transport fixed point
+//     q <- b + K q,   b = omega*f,  K = I - omega*L,  omega = 2*relaxation
+// for the free-term / singularity-subtracted elastic BIE (see boundary_operator.h).
+//
+// There is no dirichlet_impedance: the free term c = 1/2 is built into the
+// formulation, so the equation closes on its own and the v1 penalty (whose spring
+// constant was derived from cache-site SPACING, and whose answer therefore never
+// stopped depending on discretization) is gone.
+//
+// NOTE (v2 scope): the solve handles pure-Neumann problems (traction prescribed on
+// all of Gamma, unknown boundary displacement). Mixed problems with Dirichlet
+// patches need the traction BIE and are not implemented yet.
 struct StochasticTransportOptions {
-  int iterations = 1;
-  int samples_per_site = 32;
-  double relaxation = 0.2;
+  int iterations = 80;
+  double relaxation = 1.0;        // omega = 2 * relaxation (1/c = 2 on smooth Gamma)
+  double tolerance = 1.0e-10;     // stop when ||f - L u|| / ||f|| < tolerance
   uint64_t seed = 1;
-  int sample_buffer_size = 4096;
-  double dirichlet_impedance = 0.0;
+  bool remove_rigid_translation = true;  // project out the rigid nullspace (pure Neumann)
+  // Estimate rho of the iteration operator by matrix-free power iteration and
+  // REFUSE to report convergence when rho >= 1 (AGENTS.md 18). This is what catches
+  // an ill-conditioned (e.g. iid-sampled) node set instead of silently returning
+  // a diverged answer.
+  bool estimate_spectral_radius = true;
   ComputeBackend backend = ComputeBackend::kAuto;
 };
 
 struct StochasticTransportIterationStats {
-  double mean_residual_norm = 0.0;
+  double mean_residual_norm = 0.0;   // relative ||f - L u|| / ||f||
   double max_residual_norm = 0.0;
   double mean_variance_norm = 0.0;
 };
@@ -29,6 +45,13 @@ struct StochasticTransportIterationStats {
 struct StochasticTransportResult {
   BoundaryResponseCache cache;
   std::vector<StochasticTransportIterationStats> history;
+  double final_relative_residual = 0.0;
+  // converged is false whenever the residual did not reach tolerance OR the
+  // iteration operator was measured divergent. Never report a converged solution
+  // when spectral_radius >= 1.
+  bool converged = false;
+  double spectral_radius = 0.0;
+  bool divergent = false;
 };
 
 // Dispatches to the CPU or CUDA driver according to options.backend.
@@ -38,7 +61,6 @@ StochasticTransportResult solve_stochastic_boundary_transport(
     Material mat,
     const StochasticTransportOptions& options);
 
-// CPU reference driver (serial / OpenMP). Always available.
 StochasticTransportResult solve_stochastic_boundary_transport_cpu(
     const BoundarySampler& sampler,
     const BoundaryResponseCache& initial_cache,
@@ -46,7 +68,6 @@ StochasticTransportResult solve_stochastic_boundary_transport_cpu(
     const StochasticTransportOptions& options);
 
 #if defined(BTE_WITH_CUDA)
-// CUDA driver. Only linked when the library is built with CUDA support.
 StochasticTransportResult solve_stochastic_boundary_transport_cuda(
     const BoundarySampler& sampler,
     const BoundaryResponseCache& initial_cache,

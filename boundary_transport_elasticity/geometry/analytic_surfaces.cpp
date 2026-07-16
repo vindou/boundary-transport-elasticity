@@ -122,7 +122,8 @@ SphereFace::SphereFace(
     double radius,
     Vec2 uv_min,
     Vec2 uv_max,
-    BoundaryCondition bc)
+    BoundaryCondition bc,
+    double outward_sign)
     : face_id_(face_id),
       face_name_(std::move(face_name)),
       center_(center),
@@ -130,7 +131,8 @@ SphereFace::SphereFace(
       uv_min_(uv_min),
       uv_max_(uv_max),
       bc_(bc),
-      area_(spherical_patch_area(radius, uv_min, uv_max)) {
+      area_(spherical_patch_area(radius, uv_min, uv_max)),
+      outward_sign_(outward_sign >= 0.0 ? 1.0 : -1.0) {
   if (radius_ <= 0.0) {
     throw std::invalid_argument("SphereFace radius must be positive");
   }
@@ -145,7 +147,8 @@ SphereFace::SphereFace(
     double radius,
     Vec2 uv_min,
     Vec2 uv_max,
-    BoundaryCondition bc)
+    BoundaryCondition bc,
+    double outward_sign)
     : SphereFace(
           face_id,
           "face_" + std::to_string(face_id),
@@ -153,7 +156,8 @@ SphereFace::SphereFace(
           radius,
           uv_min,
           uv_max,
-          bc) {}
+          bc,
+          outward_sign) {}
 
 int SphereFace::face_id() const { return face_id_; }
 std::string SphereFace::face_name() const { return face_name_; }
@@ -180,7 +184,7 @@ SurfacePointEval SphereFace::eval(Vec2 uv) const {
       radius_ * cos_phi * cos_theta,
       radius_ * sin_phi * cos_theta,
       -radius_ * sin_theta);
-  out.normal = radial;
+  out.normal = outward_sign_ * radial;
   out.jacobian = radius_ * radius_ * sin_theta;
   return out;
 }
@@ -245,6 +249,27 @@ BoundaryRepresentation make_box_boundary(Vec3 min_corner, Vec3 max_corner, Bound
   out.faces.push_back(std::make_shared<PlaneFace>(3, "face_3", Vec3(max_corner.x, min_corner.y, min_corner.z), dz, dy, Vec2(0.0, 0.0), Vec2(1.0, 1.0), bc));
   out.faces.push_back(std::make_shared<PlaneFace>(4, "face_4", Vec3(min_corner.x, min_corner.y, min_corner.z), dz, dx, Vec2(0.0, 0.0), Vec2(1.0, 1.0), bc));
   out.faces.push_back(std::make_shared<PlaneFace>(5, "face_5", Vec3(min_corner.x, max_corner.y, min_corner.z), dx, dz, Vec2(0.0, 0.0), Vec2(1.0, 1.0), bc));
+  return out;
+}
+
+BoundaryRepresentation make_spherical_shell_boundary(
+    Vec3 center,
+    double inner_radius,
+    double outer_radius,
+    BoundaryCondition inner_bc,
+    BoundaryCondition outer_bc) {
+  if (!(inner_radius > 0.0 && outer_radius > inner_radius)) {
+    throw std::invalid_argument("Shell requires 0 < inner_radius < outer_radius");
+  }
+  BoundaryRepresentation out;
+  const Vec2 uv_min(0.0, 0.0);
+  const Vec2 uv_max(2.0 * M_PI, M_PI);
+  // Face 0: inner wall, outward-solid normal points inward (-radial).
+  out.faces.push_back(std::make_shared<SphereFace>(
+      0, "inner", center, inner_radius, uv_min, uv_max, inner_bc, -1.0));
+  // Face 1: outer wall, outward-solid normal +radial.
+  out.faces.push_back(std::make_shared<SphereFace>(
+      1, "outer", center, outer_radius, uv_min, uv_max, outer_bc, 1.0));
   return out;
 }
 

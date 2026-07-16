@@ -63,7 +63,10 @@ BoundarySample BoundarySampler::build_sample(
   out.uv = uv;
   out.bc_type = face.boundary_condition().bc_type;
   out.prescribed_u = face.boundary_condition().prescribed_u;
-  out.prescribed_t = face.boundary_condition().prescribed_t;
+  // Bake any pressure load into the effective traction using the outward-solid
+  // normal at this point: t_bar = prescribed_t - pressure * n.
+  out.prescribed_t = face.boundary_condition().prescribed_t -
+                     face.boundary_condition().pressure * eval.normal;
   return out;
 }
 
@@ -141,6 +144,48 @@ std::vector<BoundarySample> BoundarySampler::generate_boundary_sample_buffer(uin
   out.reserve(static_cast<std::size_t>(count));
   for (int i = 0; i < count; ++i) {
     out.push_back(sample_boundary(seed + static_cast<uint64_t>(i)));
+  }
+  return out;
+}
+
+std::vector<BoundarySample> BoundarySampler::generate_stratified_sample_buffer(
+    uint64_t seed, int count) const {
+  std::vector<BoundarySample> out;
+  out.reserve(static_cast<std::size_t>(count));
+  const std::size_t num_faces = boundary_.faces.size();
+  for (std::size_t fi = 0; fi < num_faces; ++fi) {
+    const BoundaryFace& face = *boundary_.faces[fi];
+    const double face_probability = face.area() / total_area_;
+    // Share of the total nodes for this face (at least 1).
+    int n_f = static_cast<int>(std::llround(static_cast<double>(count) * face_probability));
+    if (n_f < 1) n_f = 1;
+    // Near-square stratification grid.
+    int ku = static_cast<int>(std::ceil(std::sqrt(static_cast<double>(n_f))));
+    if (ku < 1) ku = 1;
+    const int kv = (n_f + ku - 1) / ku;
+    for (int a = 0; a < ku; ++a) {
+      for (int b = 0; b < kv; ++b) {
+        const uint64_t cell = static_cast<uint64_t>(fi) * 0x100000001b3ULL +
+                              static_cast<uint64_t>(a) * 73856093ULL +
+                              static_cast<uint64_t>(b) * 19349663ULL;
+        // Jitter within the MIDDLE HALF of each cell (0.25..0.75), which guarantees
+        // a minimum inter-node spacing of half a cell. Full-cell jitter can place
+        // adjacent-cell samples arbitrarily close across the shared edge, which
+        // reintroduces the ill-conditioning stratification is meant to remove.
+        const double ju = 0.25 + 0.5 * random_unit(stream_key(seed, cell, 0, 0, 0));
+        const double jv = 0.25 + 0.5 * random_unit(stream_key(seed, cell, 0, 0, 1));
+        const double u01 = (static_cast<double>(a) + ju) / static_cast<double>(ku);
+        const double v01 = (static_cast<double>(b) + jv) / static_cast<double>(kv);
+        const Vec2 uv = face.sample_uv(u01, v01);
+        BoundarySample s = build_sample(face, uv, face_probability);
+        // Convert the Monte Carlo weight (jacobian/pdf) into the QUADRATURE weight
+        // this node owns: q = (jacobian/sample_pdf) * cell_area_in_uv01
+        //                   = (weight_MC * face_probability) / (ku * kv).
+        // So sum_j q_j F_j approximates the surface integral of F directly.
+        s.weight = s.weight * face_probability / static_cast<double>(ku * kv);
+        out.push_back(s);
+      }
+    }
   }
   return out;
 }
