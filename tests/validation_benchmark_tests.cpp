@@ -48,26 +48,90 @@ void spherical_shell_reference_matches_boundary_pressures() {
   require_close(outer.stress_mean[0][0], -0.5, 1.0e-12, "Outer shell radial stress should match outer pressure");
 }
 
-void convergence_fit_recovers_half_order_decay() {
+// NOTE ON SCOPE: this tests the log-log FIT ROUTINE against a known power law. It is
+// NOT a convergence test of the solver -- feeding exact synthetic data to a fitter and
+// calling the result a convergence result is precisely the tautology v1 shipped. The
+// real gate (slope from REAL solver output landing in [-0.6,-0.4]) is a Phase 5 item
+// and is NOT yet met; see docs/VALIDATION.md.
+void convergence_fit_routine_recovers_slope_from_known_powerlaw() {
   const std::vector<int> samples = {64, 256, 1024, 4096};
   const std::vector<double> errors = {0.125, 0.0625, 0.03125, 0.015625};
   const double slope = fit_monte_carlo_convergence_slope(samples, errors);
-  require_close(slope, -0.5, 1.0e-12, "Monte Carlo convergence slope mismatch");
+  require_close(slope, -0.5, 1.0e-12, "Fit routine must recover the -1/2 slope of exact data");
+
+  // And it must not be fooled by a different exponent -- otherwise the test above
+  // could pass with a routine that simply returns -0.5.
+  const std::vector<double> quarter = {0.5, 0.35355339059327373, 0.25, 0.17677669529663687};
+  const double slope4 = fit_monte_carlo_convergence_slope(samples, quarter);
+  require_close(slope4, -0.25, 1.0e-9, "Fit routine must recover a -1/4 slope too");
 }
 
-void validation_summary_uses_confidence_bounds_and_failure_attribution() {
+// The validation gate must key on ACCURACY vs the reference, never on the estimator's
+// own variance. v1 used `error <= 3*sigma` as the pass criterion, so a high-variance
+// estimator passed automatically and variance masked bias. This test encodes exactly
+// that bug: the first case PASSED under v1 and must FAIL now.
+void validation_gate_uses_accuracy_not_its_own_variance() {
+  ValidationObservation noisy;
+  noisy.x = Vec3(0.2, 0.2, 0.2);
+  noisy.reference.u_mean = Vec3(1.0, 0.0, 0.0);
+  noisy.estimate.u_mean = Vec3(0.5, 0.0, 0.0);  // 50% wrong
+  noisy.estimate.u_var = Vec3(1.0, 0.0, 0.0);   // ...but 3*sigma = 3.0 covers it
+  noisy.sample_count = 128;
+  noisy.runtime_seconds = 0.5;
+
+  const ValidationSummary s = summarize_validation_case({noisy}, 0.02);
+  require(!s.passes_accuracy,
+          "A 50% error must fail the accuracy gate no matter how large the variance is");
+  require(s.sigma_consistent,
+          "This case IS within its own 3-sigma noise -- the diagnostic v1 mistook for a pass");
+  require(s.displacement_relative_error > 0.4,
+          "Relative displacement error should be ~50%");
+  require(s.failure_attribution == "insufficient sample budget (error within noise floor)",
+          "A too-noisy-to-tell case must be attributed as a budget problem, not model bias");
+  require(s.sample_count == 128, "Validation summary sample count mismatch");
+  require(s.runtime_seconds == 0.5, "Validation summary runtime mismatch");
+
+  // A genuinely accurate estimator passes.
+  ValidationObservation good = noisy;
+  good.estimate.u_mean = Vec3(1.005, 0.0, 0.0);  // 0.5% error
+  good.estimate.u_var = Vec3(1.0e-8, 0.0, 0.0);
+  const ValidationSummary g = summarize_validation_case({good}, 0.02);
+  require(g.passes_accuracy, "A 0.5% error must pass a 2% accuracy gate");
+  require(g.failure_attribution == "within accuracy tolerance", "Passing attribution mismatch");
+
+  // A biased LOW-variance estimator must fail and be attributed to bias, not budget.
+  ValidationObservation biased = noisy;
+  biased.estimate.u_mean = Vec3(0.5, 0.0, 0.0);
+  biased.estimate.u_var = Vec3(1.0e-10, 0.0, 0.0);
+  const ValidationSummary b = summarize_validation_case({biased}, 0.02);
+  require(!b.passes_accuracy, "A confidently wrong estimator must fail");
+  require(!b.sigma_consistent, "A 50% error with tiny variance is NOT within its noise");
+  require(b.failure_attribution != "insufficient sample budget (error within noise floor)",
+          "A low-variance biased estimator must not be excused as a budget problem");
+}
+
+// attribute_failure must use the true distance to Gamma. v1 tested norm(obs.x) -- the
+// distance from the ORIGIN -- and reported it as "near-singular geometry", so a point
+// near the origin of a large part was mislabelled while a point actually touching the
+// boundary was not.
+void failure_attribution_uses_distance_to_boundary_not_origin() {
   ValidationObservation obs;
-  obs.x = Vec3(0.2, 0.2, 0.2);
-  obs.estimate.u_mean = Vec3(1.0, 0.0, 0.0);
-  obs.reference.u_mean = Vec3(1.1, 0.0, 0.0);
-  obs.estimate.u_var = Vec3(0.01, 0.0, 0.0);
-  obs.estimate.grad_u_var[0][0] = 0.02;
-  obs.sample_count = 128;
-  obs.runtime_seconds = 0.5;
-  const ValidationSummary summary = summarize_validation_case({obs});
-  require(summary.sample_count == 128, "Validation summary sample count mismatch");
-  require(summary.runtime_seconds == 0.5, "Validation summary runtime mismatch");
-  require(!summary.failure_attribution.empty(), "Validation summary should report an attribution");
+  obs.reference.u_mean = Vec3(1.0, 0.0, 0.0);
+  obs.estimate.u_mean = Vec3(0.5, 0.0, 0.0);  // fails the gate
+  obs.estimate.u_var = Vec3(1.0e-10, 0.0, 0.0);
+  obs.sample_count = 64;
+
+  // Far from the origin, but hard against the boundary -> near-singular geometry.
+  obs.x = Vec3(100.0, 0.0, 0.0);
+  obs.distance_to_boundary = 1.0e-6;
+  require(summarize_validation_case({obs}, 0.02).failure_attribution == "near-singular geometry",
+          "A point at the boundary must be attributed near-singular even when far from the origin");
+
+  // At the origin, but with plenty of clearance -> NOT near-singular.
+  obs.x = Vec3(0.0, 0.0, 0.0);
+  obs.distance_to_boundary = 1.0;
+  require(summarize_validation_case({obs}, 0.02).failure_attribution != "near-singular geometry",
+          "A point at the origin with clearance must NOT be attributed near-singular");
 }
 
 void external_fem_csv_loader_reads_reference_points() {

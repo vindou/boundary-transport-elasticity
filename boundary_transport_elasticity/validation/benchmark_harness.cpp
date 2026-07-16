@@ -58,7 +58,9 @@ std::string attribute_failure(const std::vector<ValidationObservation>& observat
     if ((obs.estimate.u_var.x + obs.estimate.u_var.y + obs.estimate.u_var.z) > 1.0e-2) {
       high_u_var = true;
     }
-    if (norm(obs.x) < 1.0e-3) {
+    // True distance to Gamma, supplied by the caller. v1 tested norm(obs.x), i.e.
+    // the distance from the ORIGIN, and reported it as "near-singular geometry".
+    if (obs.distance_to_boundary >= 0.0 && obs.distance_to_boundary < 1.0e-3) {
       near_boundary = true;
     }
   }
@@ -139,7 +141,9 @@ QueryOutput spherical_shell_reference_solution(const SphericalShellReferenceCase
   return out;
 }
 
-ValidationSummary summarize_validation_case(const std::vector<ValidationObservation>& observations) {
+ValidationSummary summarize_validation_case(
+    const std::vector<ValidationObservation>& observations,
+    double accuracy_tolerance) {
   if (observations.empty()) {
     throw std::invalid_argument("Validation summary requires observations");
   }
@@ -149,17 +153,45 @@ ValidationSummary summarize_validation_case(const std::vector<ValidationObservat
   out.stress_error_norm = std::sqrt(mean_square_stress_error(observations));
   out.displacement_variance_norm = mean_u_variance_norm(observations);
 
+  // Reference magnitudes, so the gate is a RELATIVE accuracy against the reference
+  // rather than an absolute number whose meaning depends on the load scale.
+  double ref_u_sq = 0.0;
+  double ref_s_sq = 0.0;
   for (const auto& obs : observations) {
+    ref_u_sq += norm_sq(obs.reference.u_mean);
+    const double sn = frobenius_norm(obs.reference.stress_mean);
+    ref_s_sq += sn * sn;
     out.sample_count += obs.sample_count;
     out.runtime_seconds += obs.runtime_seconds;
   }
+  const double n = static_cast<double>(observations.size());
   out.sample_count /= static_cast<int>(observations.size());
-  out.runtime_seconds /= static_cast<double>(observations.size());
+  out.runtime_seconds /= n;
 
-  const double stderr = std::sqrt(std::max(out.displacement_variance_norm, 0.0));
-  out.passes_confidence = out.displacement_error_norm <= 3.0 * stderr + 1.0e-12;
-  out.failure_attribution = out.passes_confidence ? "within confidence bounds"
-                                                  : attribute_failure(observations);
+  const double ref_u = std::sqrt(ref_u_sq / n);
+  const double ref_s = std::sqrt(ref_s_sq / n);
+  out.displacement_relative_error =
+      ref_u > 0.0 ? out.displacement_error_norm / ref_u : out.displacement_error_norm;
+  out.stress_relative_error =
+      ref_s > 0.0 ? out.stress_error_norm / ref_s : out.stress_error_norm;
+
+  // THE GATE: absolute accuracy against the reference. Variance cannot buy a pass.
+  out.passes_accuracy = out.displacement_relative_error <= accuracy_tolerance;
+
+  // DIAGNOSTIC ONLY: is the error consistent with the estimator's own noise? Reported
+  // next to the gate so "converged" is distinguishable from "too noisy to tell".
+  out.noise_floor = std::sqrt(std::max(out.displacement_variance_norm, 0.0));
+  out.sigma_consistent = out.displacement_error_norm <= 3.0 * out.noise_floor + 1.0e-12;
+
+  if (out.passes_accuracy) {
+    out.failure_attribution = "within accuracy tolerance";
+  } else if (out.sigma_consistent) {
+    // Error is large but so is the noise: the budget is too small to conclude
+    // anything, which is a different failure from a biased estimator.
+    out.failure_attribution = "insufficient sample budget (error within noise floor)";
+  } else {
+    out.failure_attribution = attribute_failure(observations);
+  }
   return out;
 }
 

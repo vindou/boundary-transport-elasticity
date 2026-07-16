@@ -137,8 +137,9 @@ void field_query_reports_usable_stress_away_from_boundary();
 void kelvin_reference_matches_kernel_formula();
 void affine_reference_matches_closed_form_strain_and_stress();
 void spherical_shell_reference_matches_boundary_pressures();
-void convergence_fit_recovers_half_order_decay();
-void validation_summary_uses_confidence_bounds_and_failure_attribution();
+void convergence_fit_routine_recovers_slope_from_known_powerlaw();
+void validation_gate_uses_accuracy_not_its_own_variance();
+void failure_attribution_uses_distance_to_boundary_not_origin();
 void external_fem_csv_loader_reads_reference_points();
 void face_name_selector_updates_boundary_conditions();
 void solution_io_round_trip_preserves_cache_entries();
@@ -208,8 +209,9 @@ int main() {
       {"kelvin_reference_matches_kernel_formula", kelvin_reference_matches_kernel_formula},
       {"affine_reference_matches_closed_form_strain_and_stress", affine_reference_matches_closed_form_strain_and_stress},
       {"spherical_shell_reference_matches_boundary_pressures", spherical_shell_reference_matches_boundary_pressures},
-      {"convergence_fit_recovers_half_order_decay", convergence_fit_recovers_half_order_decay},
-      {"validation_summary_uses_confidence_bounds_and_failure_attribution", validation_summary_uses_confidence_bounds_and_failure_attribution},
+      {"convergence_fit_routine_recovers_slope_from_known_powerlaw", convergence_fit_routine_recovers_slope_from_known_powerlaw},
+      {"validation_gate_uses_accuracy_not_its_own_variance", validation_gate_uses_accuracy_not_its_own_variance},
+      {"failure_attribution_uses_distance_to_boundary_not_origin", failure_attribution_uses_distance_to_boundary_not_origin},
       {"external_fem_csv_loader_reads_reference_points", external_fem_csv_loader_reads_reference_points},
       {"face_name_selector_updates_boundary_conditions", face_name_selector_updates_boundary_conditions},
       {"solution_io_round_trip_preserves_cache_entries", solution_io_round_trip_preserves_cache_entries},
