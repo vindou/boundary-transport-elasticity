@@ -143,8 +143,12 @@ and a CPU serial/OpenMP driver call, so the backends cannot drift. Added
 GitHub Actions runs the full CPU suite on every push.
 
 **Measured.** `cmake -S . -B build -DBTE_WITH_CUDA=OFF && cmake --build build && ctest`
-passes with no CUDA runtime linked. CPU/GPU **solver** parity agrees to **1e-9** for
-transport, query and path tracing (`transport_cpu_cuda_parity` et al).
+passes with no CUDA runtime linked. CPU/GPU **solver** parity agrees to **~1e-15
+RELATIVE** for transport, query and path tracing. (The parity tests use a relative
+tolerance: the CUDA warp reduction sums in a different ORDER than the CPU serial loop,
+so bitwise equality is not expected, and an absolute tolerance is meaningless -- the
+same absolute gap is machine precision on a small solution and total disagreement on a
+large one.)
 
 ---
 
@@ -153,30 +157,146 @@ transport, query and path tracing (`transport_cpu_cuda_parity` et al).
 **Wrong.** Both primary transport kernels launched one thread per block and returned
 on `threadIdx.x != 0` — 1/32 lane utilization with no latency hiding.
 
-**Fix so far.** All launches are now `<<<grid, 128>>>` with one thread per element.
-Full warp-per-site with `__shfl_down_sync`, the precomputed sample->site map, the
-spatial index and SoA layout remain **Phase 4 and are not done**.
+**Fix.** Warp-per-site with `__shfl_down_sync` (see section 11 for the measured 2.6x),
+plus SoA node arrays. The precomputed sample->site map is moot: the collocation
+formulation has no nearest lookup in the transport at all. A spatial index (treecode/FMM)
+to break the remaining O(N^2) sweep is **not done**.
 
 ---
+
+---
+
+## 8. make_box_boundary produced INWARD normals (every box result sign-flipped)
+
+**Wrong.** The face normal is `cross(axis_u, axis_v)`, and all six box faces had the
+`(u, v)` pair swapped, so every normal pointed into the solid:
+
+    int_Gamma T(x,y,n_y) dS_y  =  +I   (interior x)      -- should be -I
+
+That negates the double layer for every box problem.
+
+**Why nothing caught it.** The sampler tests check areas and weights, which are blind to
+the normal's SIGN (a face contributes the same area whichever way its normal points),
+and `traction_identity_box_interior_and_exterior` builds its box BY HAND rather than via
+the constructor -- so it validated the kernel, not the geometry. Same lesson as the
+`F == 1` sampler test: a passing suite testing the wrong invariant.
+
+**Measured.** box `int T dS`: `diag(+1.0001, +1.0000, +1.0002)` -> `diag(-1.0001, -1.0000, -1.0002)`.
+
+**Test.** `geometry_constructors_produce_outward_normals` runs the Kelvin identity
+THROUGH the constructor and the sampler -- the only path that can catch this -- for box,
+shell (inner wall must point at the centre) and solid sphere.
+
+---
+
+## 9. Non-smooth geometry diverged: omega = 1/c hard-coded c = 1/2
+
+**Wrong.** The relaxation `omega = 1/c` used `c = 1/2`, which holds only on a SMOOTH
+boundary. A cube's edges and corners have `c` equal to the local solid-angle fraction, so
+a single scalar omega over-relaxes them:
+
+| geometry | rho | outcome |
+|---|---|---|
+| shell (smooth) | 0.987 | converges, \|q\| ~ 2e-2 |
+| box (corners) | **4.412** | **diverges**, \|q\| -> 1.5e+23 |
+
+The divergence gate caught it instead of returning the garbage, which is AGENTS.md 18
+working as intended.
+
+**Mathematics.** Precondition with `P_i = L_ii^{-1}`, where the diagonal block
+    `D_i = sum_{j!=i} w_j T(y_i,y_j,n_j)  ~  CPV int T dS  =  -c(y_i) I`
+recovers the free term NUMERICALLY from the identity the formulation already rests on --
+no solid-angle formula. `P` reduces to `2I` on smooth patches (reproducing the old
+omega = 2 exactly) and adapts by itself at corners. `D_i` is independent of `u`, so it is
+built once. This is what AGENTS.md 4.3 asks for ("c(y) given by the local solid angle at
+edges and corners").
+
+**Measured.** box rho `4.412 -> 1.0000`; shell rho `0.987 -> 1.0000`. rho = 1.0000 is
+exactly the rigid-body nullspace mode (marginal, as pure Neumann requires); every other
+mode contracts. The fixed point `L u = f` is unchanged -- only the iteration reaching it.
+
+**Test.** `tensile_block_matches_uniform_stress_solution` -- a self-equilibrated tension
+is PURE NEUMANN with the exact uniform-stress solution, so it is an analytic gate on
+geometry WITH CORNERS. It cannot pass without the preconditioner.
+
+---
+
+## 10. Estimator honesty (Phase 3)
+
+- **Sample rejection biased every query.** The clearance cut skipped samples and then
+  divided by the ACCEPTED count, estimating `int_{Gamma\B} F dS / P(accept)` -- inflated,
+  and missing the near field. Now divides by ATTEMPTS (a truncated sample contributes 0
+  but stays in the denominator), and reports `truncated_sample_count`.
+- **Fake confidence.** `confidence = signal/(signal+stderr+eps)` is neither a probability
+  nor an interval, and there was no sample count. Replaced with a real 95% CI
+  (`mean +/- 1.96 sigma`), `sample_count`, and `truncated_sample_count` (AGENTS.md 15/24.9).
+- **Clamping** is documented as biased truncation (the README called it variance
+  reduction), stays off by default, and every clamp event is counted into
+  `clamp_event_fraction`.
+- **Rigid-body nullspace** (AGENTS.md 25.7): pure-Neumann is now DETECTED, and all SIX
+  rigid modes (3 translations + 3 rotations) are projected out in the area-weighted inner
+  product -- removing only the mean would leave rotations free to drift. With projection
+  disabled the solver FAILS LOUDLY instead of returning an arbitrary rigid component.
+
+---
+
+## 11. Performance (Phase 4), measured
+
+N = 8000, 100 iterations, RTX 4090:
+
+| configuration | ms/iter | Gpair/s | speedup |
+|---|---|---|---|
+| baseline (1 thread per node) | 330.2 | 0.19 | 1.0x |
+| + warp-per-site (`__shfl_down_sync`) | 165.7 | 0.39 | 2.0x |
+| + SoA node arrays | 167.4 | 0.38 | **neutral** |
+| + Jacobi preconditioner | 128.1 | 0.50 | **2.6x** |
+
+SoA is reported as NEUTRAL rather than as a win: the sweep is FP64-compute-bound (the
+4090 runs FP64 at 1/64 rate; `kelvin_T` is division-heavy), so cutting bytes-per-pair ~3x
+buys nothing. It is kept because it is the mandated layout and costs nothing.
+
+v1's worst perf defect -- the O(N) `nearest_query_device` scan in the transport inner loop
+(5.1e11 distance evaluations for the README's config) -- is **gone by construction**: the
+collocation formulation performs no nearest lookup in the transport at all.
 
 ## Known Gaps (not fixed — do not read this document as "done")
 
 - **The 2% spherical-shell bar is NOT met.** Worst interior `u_r` error is 17.7% at
   N=2000 and 10.9% at N=8000 through the full solver. The tolerance has deliberately
-  **not** been loosened. Cause is established: it is the **near-singular quadrature**,
-  not the formulation and not the linear solve — a fully converged deterministic-grid
-  solve (residual driven to 1e-16) still leaves 9.4% error at 6400 nodes. The observed
-  rate (~N^-0.34) means node count alone would need ~1e6 nodes; the lever is
-  near-target importance sampling (`p ~ 1/(|y-z|^2 + eps)` with MIS), i.e. Phase 3.
+  **not** been loosened. The cause is now located exactly, and it is NOT what an earlier
+  pass of this document claimed:
+    - it is not the linear solve — a fully converged solve (residual 1e-16) still leaves
+      9.4% at 6400 nodes;
+    - it is not the formulation — the exact Lame solution satisfies it to O(h);
+    - evaluating the two terms at a fixed target across resolutions, `|f|` (single layer)
+      converges immediately (~1e-7) while `|L u*|` converges only as O(h). **All of the
+      error is the subtracted double layer's near field.**
+  The mechanism is the omitted self-cell: `int_cell T [u(z)-u(y)] dS ~ grad u * O(h)`,
+  which is identically ZERO when `u` is piecewise-constant (nearest-neighbour lookup).
+  This is constant-element BEM and O(h) is its known rate.
+  **Importance sampling is NOT the lever** — an earlier iteration of this work said it
+  was, and that was wrong: importance sampling reduces the VARIANCE of an unbiased
+  estimator, while this is a discretization BIAS. AGENTS.md §5 already states it ("that
+  bias vanishes only with more *sites*, never with more *samples*"). The lever is a
+  LINEAR (face-local bilinear) boundary reconstruction, which should take O(h) -> O(h^2).
+  See docs/PHASE6_DESIGN_NOTES.md note 0.
 - **Mixed Dirichlet boundary conditions are not implemented.** The solve is
   pure-Neumann. Recovering `q = t` on `Gamma_D` requires the traction BIE.
 - **The path tracer is still v1.** Its best-of-k selection is biased (argmax of k
   candidates weighted with the uniform pdf), throughput clamping is still on, and it
   still uses its own impedance proxy. Its comparison test was deleted rather than
   left as a test that cannot fail.
-- **`grad_x_T` is still finite differences** (`h = 1e-6`, 6 full `Tensor3` builds,
-  catastrophically cancelling at small R). Interior stress only. Phase 2e not done.
-- **Field query still rejects samples and divides by the accepted count**, which
-  estimates `int_{Gamma\B} F dS / P(accept)`. Phase 3.
-- Phases 3, 4 and 5 (estimator quality, performance, full validation suite + FEM
-  references) are **not started**.
+- **Non-smooth geometry now works** (Jacobi preconditioner), but the accuracy on a box
+  has only been checked against the uniform-stress solution at a loose tolerance.
+- **Boundary stress** is still unavailable (interior-only), pending the regularized
+  traction BIE.
+- **MIS / importance sampling, adaptive sample allocation, and the cache-as-control-
+  variate** (Phase 3.1/3.2/3.5) are not implemented. Per the analysis above they are
+  variance work, not the accuracy lever.
+- **Spatial acceleration** is not implemented: the transport sweep is still O(N^2). It is
+  no longer O(N^2 * S) as in v1, but a treecode/FMM is what would make 1e5+ nodes cheap.
+- **The FEM reference generator** (`validation/reference_gen/`) is not committed. The
+  analytic tensile-block gate covers the same ground more strongly for that one case, but
+  block-with-hole still has no reference.
+- **The convergence-slope gate from real solver output** ([-0.6,-0.4]) is not met: the
+  observed slope is ~-0.34, consistent with the O(h) representation limit above.

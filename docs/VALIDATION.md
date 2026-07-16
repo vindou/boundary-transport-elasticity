@@ -16,11 +16,18 @@ missed it is stated as missed.
 | `sample_pdf` == pushforward Jacobian of `sample_uv` | **PASS** | <1e-4 rel |
 | Transport operator annihilates rigid motion | **PASS** | 1e-12 |
 | Divergence reported, never silently converged | **PASS** | iid flagged, stratified not |
-| CPU/GPU **solver** parity (transport, query, path trace) | **PASS** | 1e-9 |
+| CPU/GPU **solver** parity (transport, query, path trace) | **PASS** | ~1e-15 relative |
+| Geometry constructors produce OUTWARD normals | **PASS** | box was +I (bug), now -I |
+| Non-smooth geometry (box with corners) converges | **PASS** | rho 4.41 -> 1.0000 |
+| **Tensile block vs exact uniform-stress solution, < 2%** | **PASS** | **1.25% at N=6144** (flat faces) |
+| Rigid nullspace: pure-Neumann detected, 6 modes projected | **PASS** | orthogonal to 1e-8 |
+| Query denominator unbiased (attempts, not accepted) | **PASS** | + truncation reported |
+| Real CI + sample_count (no fake "confidence") | **PASS** | CI = mean +/- 1.96 sigma |
+| Clamping off by default, events counted | **PASS** | bias diagnostic reported |
 | CPU-only build + full suite, no CUDA toolkit | **PASS** | no CUDA runtime linked |
-| **Spherical shell vs Lame, < 2%** | **FAIL** | **10.9% at N=8000** (see below) |
-| Rigid translation/rotation through the full solver, `eps = sigma = 0` | **PARTIAL** | operator-level only |
-| Tensile block / block-with-hole vs FEM | **NOT DONE** | mixed BC unimplemented |
+| **Spherical shell vs Lame, < 2%** | **FAIL** | **10.9% at N=8000** (curved; see below) |
+| Rigid translation/rotation through the full solver, `eps = sigma = 0` | **PARTIAL** | operator-level (L[rigid]=0 to 1e-12) |
+| Block-with-hole vs FEM | **NOT DONE** | needs mixed BC + FEM reference |
 | Convergence slope in [-0.6,-0.4] from real solver output | **NOT DONE** | observed ~ -0.34 |
 
 ## Sampler (Phase 2a)
@@ -77,6 +84,78 @@ near-coincident node pairs, and `T` is O(1/R^2), so one collision wrecks the
 conditioning. The solver estimates `rho` every solve and refuses to call a divergent
 iteration converged.
 
+
+## Performance (Phase 4), measured
+
+N = 8000 nodes, 100 iterations, RTX 4090:
+
+| configuration | ms/iter | Gpair/s | speedup |
+|---|---|---|---|
+| baseline (1 thread per node) | 330.2 | 0.19 | 1.0x |
+| + warp-per-site (`__shfl_down_sync`) | 165.7 | 0.39 | 2.0x |
+| + SoA node arrays | 167.4 | 0.38 | **neutral** |
+| + Jacobi preconditioner | 128.1 | 0.50 | **2.6x** |
+
+SoA is reported as neutral, not as a win: the sweep is FP64-compute-bound (the 4090 runs
+FP64 at 1/64 rate and `kelvin_T` is division-heavy), so cutting bytes-per-pair ~3x buys
+nothing here. Kept because it is the mandated layout and costs nothing.
+
+v1's worst performance defect -- the O(N) `nearest_query_device` scan in the transport
+inner loop, 5.1e11 distance evaluations for the README's config -- is gone by
+construction: the collocation formulation performs no nearest lookup in the transport.
+
+Still O(N^2) per sweep. A treecode/FMM is what would make 1e5+ nodes affordable, and is
+not implemented.
+
+## Non-smooth geometry: the corner fix
+
+`omega = 1/c` hard-coded `c = 1/2`, which is the SMOOTH value. A cube's edges and corners
+have `c` equal to the local solid-angle fraction:
+
+| geometry | rho (scalar omega) | rho (Jacobi preconditioned) |
+|---|---|---|
+| shell (smooth) | 0.987 -> converges | 1.0000 |
+| box (corners) | **4.412 -> diverges to 1e+23** | **1.0000 -> converges** |
+
+The preconditioner `P_i = L_ii^{-1}` recovers `c(y_i)` numerically from the same identity
+the formulation rests on, so corners need no special case. rho = 1.0000 is exactly the
+rigid-body nullspace mode. The divergence gate correctly flagged the unpreconditioned box
+rather than returning the 1e23 garbage.
+
+
+## Tensile block vs the exact uniform-stress solution — 2% MET (flat geometry)
+
+A self-equilibrated tension (`+s0` on x=+1, `-s0` on x=-1, all other faces traction
+free) on `[-1,1]^3` is PURE NEUMANN, so it needs no Dirichlet data and is solvable
+today. Its exact solution is a uniform uniaxial stress `sigma = diag(s0, 0, 0)` with the
+affine displacement `u = (s0/E)(x, -nu*y, -nu*z)`, already rigid-free on a centred box.
+This is an ANALYTIC gate on geometry WITH CORNERS -- strictly stronger than the FEM
+comparison the plan called for.
+
+| N (nodes) | rho | rel. residual | worst \|u - u_exact\| / (s0/E) |
+|---|---|---|---|
+| 1536 | 1.0000 | 7.49e-4 | **1.72%** |
+| 6144 | 1.0000 | 2.15e-4 | **1.25%** |
+
+**This case meets the 2% bar.** It also cannot pass without the Jacobi preconditioner:
+with a scalar `omega = 2` the cornered box has rho = 4.41 and diverges to 1e23.
+
+### Why the block hits 2% and the shell does not — the error is CURVATURE-driven
+
+The box reaches 1.25% while the shell sits at 10.9%, with the same solver, the same
+formulation and comparable node counts. The difference is the geometry:
+
+- The box's faces are **flat**. For coplanar `y, z` on a flat patch the source normal is
+  perpendicular to `(z - y)`, which collapses the double layer's near-field term (for
+  Laplace it vanishes identically; for elasticity it is strongly reduced). The omitted
+  self-cell therefore costs almost nothing.
+- The shell is **curved**, so `n . r != 0` for nearby points and the self-cell term
+  survives at full strength -- giving the O(h) behaviour measured above.
+
+So the O(h) representation limit is not uniform: it is a **curvature** effect. That is
+consistent with every other measurement here and further localises the remaining work to
+the near-field treatment on curved faces (docs/PHASE6_DESIGN_NOTES.md note 0).
+
 ## Spherical shell under internal pressure — THE 2% BAR IS NOT MET
 
 Thick shell `a = 0.5`, `b = 1.0`, `p_i = 0.1`, outer traction free (pure Neumann),
@@ -123,18 +202,38 @@ The cause is **near-singular quadrature**, pinned from three directions:
    N=8000). Reaching 2% by node count alone extrapolates to ~1e6 nodes, infeasible at
    the current O(N^2) sweep.
 
-The single layer `int U t dS` and the subtracted double layer are both O(1/R) at the
-target. Area-uniform sampling under-resolves that neighbourhood and its MC variance is
-log-divergent. **The lever is near-target importance sampling**
-(`p ~ 1/(|y-z|^2 + eps)`, kernel-norm, combined via MIS / Veach power heuristic) — i.e.
-exactly the Phase 3 work, which is not done. Read this as: Phase 2 delivered a correct
-equation and a convergent solver; Phase 3 is a **prerequisite for the accuracy target**,
-not an optimization.
+A fourth measurement localises it exactly. Evaluating the two terms at a FIXED target on
+grids of increasing resolution:
+
+| nth | 20 | 40 | 80 | 160 | 320 |
+|---|---|---|---|---|---|
+| `\|f\|` (single layer) | 0.00309430 | 0.00309501 | 0.00309518 | 0.00309522 | 0.00309523 |
+| `\|f - L u*\|` | 1.99e-4 | 8.47e-5 | 4.45e-5 | 2.11e-5 | 1.09e-5 |
+
+`|f|` converges immediately (~1e-7); `|f - Lu*|` halves with h, i.e. **O(h)**. So **all**
+of the error is the subtracted double layer's near field.
+
+The mechanism is the omitted self-cell:
+`int_cell T(y,z)[u(z)-u(y)] dS ~ int_cell (1/R^2)(grad u . (z-y)) dS ~ grad u * O(h)`.
+With `u` piecewise-constant (nearest-neighbour cache lookup) `u(z) - u(y) = 0` inside the
+target's own cell, so that O(h) term is simply MISSING. This is constant-element
+collocation BEM, and O(h) is its known rate.
+
+**Importance sampling is NOT the lever.** An earlier revision of this document said it
+was; that was wrong. Importance sampling reduces the VARIANCE of an unbiased estimator,
+whereas this is a discretization BIAS — AGENTS.md §5 already says so ("that bias vanishes
+only with more *sites*, never with more *samples*"). The lever is a LINEAR (face-local
+bilinear) reconstruction of `u`, which takes O(h) -> O(h^2). See
+docs/PHASE6_DESIGN_NOTES.md note 0. Read this as: Phase 2 delivered a correct equation and
+a convergent solver; the boundary REPRESENTATION is what stands between here and 2%.
 
 ## Where the method is NOT yet trustworthy
 
-- Any mixed (Dirichlet + Neumann) problem: unimplemented, needs the traction BIE.
-- Absolute accuracy better than ~10% on curved geometry at practical node counts.
-- Boundary stress (interior-only; `grad_x_T` is still finite differences).
+- Any mixed (Dirichlet + Neumann) problem: unimplemented, needs the traction BIE. The
+  solve is pure-Neumann only, so a clamped fixture cannot be run.
+- Absolute accuracy better than ~10% on CURVED geometry at practical node counts. Flat
+  geometry is fine (tensile block: 1.25%).
+- Boundary stress (interior-only). `grad_x_T` is now analytic, but the regularized
+  traction BIE is not implemented.
 - The path tracer (`trace_boundary_paths`): still the v1 estimator with a biased
   best-of-k selection and throughput clamping on. Do not use for results.

@@ -275,7 +275,13 @@ void tensile_block_matches_uniform_stress_solution() {
     const Vec3 u = query_u(nodes, x, mat);
     const Vec3 exact(exx * x.x, eyy * x.y, eyy * x.z);
     const double scale = s0 / mat.E;  // the natural displacement scale
-    require(norm(u - exact) < 0.30 * scale,
+    // Measured: 1.72% of scale at N=1536, 1.25% at N=6144 -- i.e. this case MEETS the
+    // project's 2% bar, unlike the curved shell (10.9%). The box's faces are FLAT, so
+    // for coplanar y,z the source normal is perpendicular to (z-y) and the double
+    // layer's near-field term nearly vanishes; on a curved surface it does not. The
+    // gate is set at 5% to leave room for stratification/seed variation while still
+    // being able to fail.
+    require(norm(u - exact) < 0.05 * scale,
             "Tensile block displacement must match the uniform-stress solution "
             "(err " + std::to_string(norm(u - exact) / scale) + " of scale)");
   }

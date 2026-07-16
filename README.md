@@ -203,12 +203,17 @@ Fixed since v1 (with the test that now catches each):
 
 Still true / not yet fixed:
 
-- **The 2% spherical-shell accuracy bar is NOT met.** Worst interior `u_r` error is
-  **10.9% at N=8000** through the full solver. The cause is established as
-  near-singular quadrature — not the formulation and not the linear solve (a fully
-  converged deterministic solve still leaves 9.4% at 6400 nodes). Near-target
-  importance sampling (Phase 3) is a prerequisite for the target, not an optimization.
-  See [docs/VALIDATION.md](docs/VALIDATION.md).
+- **The 2% bar is met on FLAT geometry and missed on CURVED geometry.** The tensile
+  block reaches **1.25%** against the exact uniform-stress solution, but the spherical
+  shell is at **10.9%** vs Lame. The cause is located: the omitted self-cell of the
+  subtracted double layer, which is O(h) when `u` is represented piecewise-constant, and
+  which is strongly suppressed on flat faces (where `n . r = 0` nearby) but not on curved
+  ones. It is NOT the formulation and NOT the linear solve — a fully converged solve
+  still leaves 9.4% at 6400 nodes, and the exact Lame solution satisfies the formulation
+  to O(h). Importance sampling would NOT fix it (that is variance; this is bias). The
+  lever is a linear face-local reconstruction of `u`. See
+  [docs/VALIDATION.md](docs/VALIDATION.md) and
+  [docs/PHASE6_DESIGN_NOTES.md](docs/PHASE6_DESIGN_NOTES.md).
 - **Mixed Dirichlet + Neumann problems are not supported.** The solve is pure-Neumann;
   recovering the reaction traction on `Gamma_D` needs the traction BIE.
 - `grad_x T` is still finite-difference based, so stress queries are interior-only and
@@ -216,10 +221,14 @@ Still true / not yet fixed:
 - The **path tracer is still the v1 estimator**: its best-of-k selection is biased
   (argmax of k candidates weighted with the uniform pdf) and throughput clamping — which
   is biased truncation, not variance reduction — is still on. Do not use it for results.
-- Field query still rejects samples inside `min_boundary_clearance` and divides by the
-  accepted count, which estimates `int_{Gamma\B} F dS / P(accept)`.
-- The transport sweep is still `O(N^2)`; warp-per-site, the precomputed sample->site
-  map, spatial acceleration and SoA layout (Phase 4) are not done.
+- `make_box_boundary` produced INWARD normals in v1 (`int T dS = +I` instead of `-I`),
+  which negated the double layer for every box problem. Fixed, and now gated by
+  `geometry_constructors_produce_outward_normals`.
+- The transport sweep is still `O(N^2)` (though no longer `O(N^2 * S)`: the collocation
+  formulation has no nearest lookup in the transport at all). Warp-per-site and SoA are
+  done (measured 2.6x); a treecode/FMM to break O(N^2) is not.
+- MIS / importance sampling, adaptive sample allocation and the cache-as-control-variate
+  are not implemented (variance work, not the accuracy lever).
 - STEP face selectors use generated names, not semantic CAD labels.
 
 ## Release Artifacts
