@@ -4,6 +4,7 @@
 #include <vector>
 
 #include "boundary_transport_elasticity/cache/boundary_cache.h"
+#include "boundary_transport_elasticity/core/backend.h"
 #include "boundary_transport_elasticity/core/material.h"
 #include "boundary_transport_elasticity/geometry/boundary_sampler.h"
 
@@ -27,6 +28,7 @@ struct BoundaryPathTracerOptions {
   int cache_termination_min_sample_count = 0;
   BoundaryPathSamplingStrategy sampling_strategy = kBoundaryPathSampleArea;
   int distance_weight_candidate_count = 4;
+  ComputeBackend backend = ComputeBackend::kAuto;
 };
 
 struct BoundaryPathTracerStats {
@@ -41,11 +43,30 @@ struct BoundaryPathTracerResult {
   BoundaryPathTracerStats stats;
 };
 
+// Dispatches to the CPU or CUDA driver according to options.backend.
 BoundaryPathTracerResult trace_boundary_paths(
     const BoundarySampler& sampler,
     const BoundaryResponseCache& query_sites,
     Material mat,
     const BoundaryPathTracerOptions& options,
     const BoundaryResponseCache* terminal_cache = nullptr);
+
+// CPU reference driver (serial / OpenMP). Always available.
+BoundaryPathTracerResult trace_boundary_paths_cpu(
+    const BoundarySampler& sampler,
+    const BoundaryResponseCache& query_sites,
+    Material mat,
+    const BoundaryPathTracerOptions& options,
+    const BoundaryResponseCache* terminal_cache = nullptr);
+
+#if defined(BTE_WITH_CUDA)
+// CUDA driver. Only linked when the library is built with CUDA support.
+BoundaryPathTracerResult trace_boundary_paths_cuda(
+    const BoundarySampler& sampler,
+    const BoundaryResponseCache& query_sites,
+    Material mat,
+    const BoundaryPathTracerOptions& options,
+    const BoundaryResponseCache* terminal_cache = nullptr);
+#endif
 
 }  // namespace bte

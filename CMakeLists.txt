@@ -1,13 +1,33 @@
 cmake_minimum_required(VERSION 3.24)
 
-project(boundary_transport_elasticity LANGUAGES CXX CUDA)
+# The project configures with only a C++ toolchain. CUDA is opt-in: when a CUDA
+# compiler is present it is enabled by default, but BTE_WITH_CUDA=OFF produces a
+# fully functional CPU-only build (and test suite) with no NVIDIA toolkit.
+project(boundary_transport_elasticity LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
-set(CMAKE_CUDA_STANDARD 17)
-set(CMAKE_CUDA_STANDARD_REQUIRED ON)
 
-set(BTE_CUDA_ARCHITECTURES "native" CACHE STRING "CUDA architectures for Boundary-Transport Elasticity targets")
+include(CheckLanguage)
+check_language(CUDA)
+if(CMAKE_CUDA_COMPILER)
+  set(BTE_CUDA_DEFAULT ON)
+else()
+  set(BTE_CUDA_DEFAULT OFF)
+endif()
+option(BTE_WITH_CUDA "Build the CUDA backend for Boundary-Transport Elasticity" ${BTE_CUDA_DEFAULT})
+
+if(BTE_WITH_CUDA)
+  enable_language(CUDA)
+  set(CMAKE_CUDA_STANDARD 17)
+  set(CMAKE_CUDA_STANDARD_REQUIRED ON)
+  set(BTE_CUDA_ARCHITECTURES "native" CACHE STRING "CUDA architectures")
+  message(STATUS "Boundary-Transport Elasticity: CUDA backend ENABLED")
+else()
+  message(STATUS "Boundary-Transport Elasticity: CUDA backend DISABLED (CPU-only build)")
+endif()
+
+find_package(OpenMP QUIET)
 
 enable_testing()
 
@@ -42,7 +62,10 @@ if(
   set(BTE_OCCT_FOUND ON)
 endif()
 
-add_library(bte_kernels STATIC
+# ---- Sources -------------------------------------------------------------
+# Host C++ sources, always compiled. This includes the CPU reference drivers and
+# backend dispatchers, so the library is fully functional without CUDA.
+set(BTE_CPP_SOURCES
   boundary_transport_elasticity/boundary_transport_elasticity_solver.cpp
   boundary_transport_elasticity/cache/boundary_cache.cpp
   boundary_transport_elasticity/cache/cache_io.cpp
@@ -50,39 +73,47 @@ add_library(bte_kernels STATIC
   boundary_transport_elasticity/geometry/analytic_surfaces.cpp
   boundary_transport_elasticity/geometry/boundary_sampler.cpp
   boundary_transport_elasticity/geometry/occ_brep_loader.cpp
+  boundary_transport_elasticity/validation/benchmark_harness.cpp
+  boundary_transport_elasticity/validation/reference_cases.cpp
+  boundary_transport_elasticity/transport/stochastic_boundary_solver_cpu.cpp
+  boundary_transport_elasticity/transport/boundary_path_tracer_cpu.cpp
+  boundary_transport_elasticity/query/field_query_cpu.cpp
+)
+
+# CUDA drivers, compiled only when the CUDA backend is enabled.
+set(BTE_CUDA_SOURCES
   boundary_transport_elasticity/query/field_query.cu
   boundary_transport_elasticity/transport/boundary_path_tracer.cu
   boundary_transport_elasticity/transport/stochastic_boundary_solver.cu
-  boundary_transport_elasticity/validation/benchmark_harness.cpp
-  boundary_transport_elasticity/validation/reference_cases.cpp
 )
-target_include_directories(
-  bte_kernels
-  PUBLIC
-    ${CMAKE_CURRENT_SOURCE_DIR}
-)
-target_compile_features(bte_kernels PUBLIC cxx_std_17)
-set_target_properties(
-  bte_kernels
-  PROPERTIES
+
+add_library(bte_kernels STATIC ${BTE_CPP_SOURCES})
+if(BTE_WITH_CUDA)
+  target_sources(bte_kernels PRIVATE ${BTE_CUDA_SOURCES})
+  target_compile_definitions(bte_kernels PUBLIC BTE_WITH_CUDA=1)
+  set_target_properties(bte_kernels PROPERTIES
     CUDA_SEPARABLE_COMPILATION ON
-    CUDA_ARCHITECTURES ${BTE_CUDA_ARCHITECTURES}
-)
+    CUDA_ARCHITECTURES ${BTE_CUDA_ARCHITECTURES})
+endif()
+
+target_include_directories(bte_kernels PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
+target_compile_features(bte_kernels PUBLIC cxx_std_17)
+
+if(OpenMP_CXX_FOUND)
+  target_link_libraries(bte_kernels PUBLIC OpenMP::OpenMP_CXX)
+endif()
 
 if(BTE_OCCT_FOUND)
   target_compile_definitions(bte_kernels PUBLIC BTE_WITH_OPENCASCADE=1)
   target_include_directories(bte_kernels PRIVATE ${BTE_OCCT_INCLUDE_DIR})
-  target_link_libraries(
-    bte_kernels
-    PUBLIC
-      ${BTE_OCCT_TKERNEL_LIBRARY}
-      ${BTE_OCCT_TKBREP_LIBRARY}
-      ${BTE_OCCT_TKTOPOLOGY_LIBRARY}
-      ${BTE_OCCT_TKGEOMBASE_LIBRARY}
-      ${BTE_OCCT_TKGEOMALG_LIBRARY}
-      ${BTE_OCCT_TKG3D_LIBRARY}
-      ${BTE_OCCT_TKPRIM_LIBRARY}
-  )
+  target_link_libraries(bte_kernels PUBLIC
+    ${BTE_OCCT_TKERNEL_LIBRARY}
+    ${BTE_OCCT_TKBREP_LIBRARY}
+    ${BTE_OCCT_TKTOPOLOGY_LIBRARY}
+    ${BTE_OCCT_TKGEOMBASE_LIBRARY}
+    ${BTE_OCCT_TKGEOMALG_LIBRARY}
+    ${BTE_OCCT_TKG3D_LIBRARY}
+    ${BTE_OCCT_TKPRIM_LIBRARY})
   if(BTE_OCCT_TKSTEP_LIBRARY)
     target_link_libraries(bte_kernels PUBLIC ${BTE_OCCT_TKSTEP_LIBRARY})
   endif()
@@ -101,7 +132,8 @@ if(BTE_YAMLCPP_LIBRARY)
   target_link_libraries(bte_kernels PUBLIC ${BTE_YAMLCPP_LIBRARY})
 endif()
 
-add_executable(bte_kernel_tests
+# ---- Tests ---------------------------------------------------------------
+set(BTE_TEST_SOURCES
   tests/boundary_cache_tests.cpp
   tests/boundary_path_tracer_tests.cpp
   tests/field_query_tests.cpp
@@ -109,53 +141,29 @@ add_executable(bte_kernel_tests
   tests/stochastic_boundary_solver_tests.cpp
   tests/validation_benchmark_tests.cpp
   tests/kernel_tests.cpp
-  tests/kernel_cuda_tests.cu
   tests/boundary_sampler_tests.cpp
+  tests/invariant_tests.cpp
 )
-target_link_libraries(bte_kernel_tests PRIVATE bte_kernels)
-set_target_properties(
-  bte_kernel_tests
-  PROPERTIES
-    CUDA_SEPARABLE_COMPILATION ON
-    CUDA_ARCHITECTURES ${BTE_CUDA_ARCHITECTURES}
-)
+if(BTE_WITH_CUDA)
+  list(APPEND BTE_TEST_SOURCES tests/kernel_cuda_tests.cu tests/backend_parity_tests.cpp)
+endif()
 
+add_executable(bte_kernel_tests ${BTE_TEST_SOURCES})
+target_link_libraries(bte_kernel_tests PRIVATE bte_kernels)
+if(BTE_WITH_CUDA)
+  set_target_properties(bte_kernel_tests PROPERTIES
+    CUDA_SEPARABLE_COMPILATION ON
+    CUDA_ARCHITECTURES ${BTE_CUDA_ARCHITECTURES})
+endif()
 add_test(NAME bte_kernel_tests COMMAND bte_kernel_tests)
 
-add_executable(bte_benchmark
-  cli/bte_benchmark.cpp
-)
-target_link_libraries(bte_benchmark PRIVATE bte_kernels)
-set_target_properties(
-  bte_benchmark
-  PROPERTIES
-    CUDA_SEPARABLE_COMPILATION ON
-    CUDA_ARCHITECTURES ${BTE_CUDA_ARCHITECTURES}
-)
-
-add_executable(bte_solve cli/bte_solve.cpp)
-target_link_libraries(bte_solve PRIVATE bte_kernels)
-set_target_properties(
-  bte_solve
-  PROPERTIES
-    CUDA_SEPARABLE_COMPILATION ON
-    CUDA_ARCHITECTURES ${BTE_CUDA_ARCHITECTURES}
-)
-
-add_executable(bte_query cli/bte_query.cpp)
-target_link_libraries(bte_query PRIVATE bte_kernels)
-set_target_properties(
-  bte_query
-  PROPERTIES
-    CUDA_SEPARABLE_COMPILATION ON
-    CUDA_ARCHITECTURES ${BTE_CUDA_ARCHITECTURES}
-)
-
-add_executable(bte_visualize cli/bte_visualize.cpp)
-target_link_libraries(bte_visualize PRIVATE bte_kernels)
-set_target_properties(
-  bte_visualize
-  PROPERTIES
-    CUDA_SEPARABLE_COMPILATION ON
-    CUDA_ARCHITECTURES ${BTE_CUDA_ARCHITECTURES}
-)
+# ---- CLI executables -----------------------------------------------------
+foreach(cli bte_benchmark bte_solve bte_query bte_visualize)
+  add_executable(${cli} cli/${cli}.cpp)
+  target_link_libraries(${cli} PRIVATE bte_kernels)
+  if(BTE_WITH_CUDA)
+    set_target_properties(${cli} PROPERTIES
+      CUDA_SEPARABLE_COMPILATION ON
+      CUDA_ARCHITECTURES ${BTE_CUDA_ARCHITECTURES})
+  endif()
+endforeach()

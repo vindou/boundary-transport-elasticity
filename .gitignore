@@ -5,6 +5,7 @@
 *.cubin
 *.fatbin
 build/
+build-*/
 *.bte
 *.csv
 *.ply

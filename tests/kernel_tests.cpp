@@ -12,6 +12,7 @@
 
 namespace bte::test {
 
+#if defined(BTE_WITH_CUDA)
 struct KernelParityResult {
   Mat3 U;
   Mat3 T;
@@ -20,6 +21,7 @@ struct KernelParityResult {
 };
 
 KernelParityResult evaluate_on_gpu(Vec3 x, Vec3 y, Vec3 n_y, Material mat);
+#endif
 
 void kelvin_is_symmetric() {
   const Material mat{1.0, 0.3};
@@ -101,6 +103,7 @@ void traction_and_derivative_are_finite() {
   require(std::isfinite(frobenius_norm(gradT)), "grad_x_T should be finite away from coincidence");
 }
 
+#if defined(BTE_WITH_CUDA)
 void cpu_cuda_match() {
   const Material mat{1.0, 0.3};
   const Vec3 x(0.7, -0.1, 0.5);
@@ -113,6 +116,7 @@ void cpu_cuda_match() {
   require_close(grad_x_U_cpu(x, y, mat), gpu.gradU, 1.0e-11, "CPU/GPU grad_x_U mismatch");
   require_close(grad_x_T_cpu(x, y, n_y, mat), gpu.gradT, 1.0e-8, "CPU/GPU grad_x_T mismatch");
 }
+#endif
 
 void boundary_eval_face_uv_returns_correct_point_and_weight();
 void boundary_sampling_preserves_area_weights_for_equal_area_box_faces();
@@ -141,6 +145,18 @@ void face_name_selector_updates_boundary_conditions();
 void solution_io_round_trip_preserves_cache_entries();
 void query_and_visualization_exports_write_files();
 
+// Phase 1 invariant tests (tests/invariant_tests.cpp).
+void traction_identity_sphere_interior_and_exterior();
+void traction_identity_box_interior_and_exterior();
+void representation_formula_recovers_affine_field();
+
+#if defined(BTE_WITH_CUDA)
+// Solver-level CPU/GPU parity (tests/backend_parity_tests.cpp).
+void transport_cpu_cuda_parity();
+void query_cpu_cuda_parity();
+void path_tracer_cpu_cuda_parity();
+#endif
+
 }  // namespace bte::test
 
 int main() {
@@ -153,7 +169,15 @@ int main() {
       {"rigid_translation_has_zero_strain_and_stress", rigid_translation_has_zero_strain_and_stress},
       {"affine_displacement_recovers_expected_strain_and_stress", affine_displacement_recovers_expected_strain_and_stress},
       {"traction_and_derivative_are_finite", traction_and_derivative_are_finite},
+      {"traction_identity_sphere_interior_and_exterior", traction_identity_sphere_interior_and_exterior},
+      {"traction_identity_box_interior_and_exterior", traction_identity_box_interior_and_exterior},
+      {"representation_formula_recovers_affine_field", representation_formula_recovers_affine_field},
+#if defined(BTE_WITH_CUDA)
       {"cpu_cuda_match", cpu_cuda_match},
+      {"transport_cpu_cuda_parity", transport_cpu_cuda_parity},
+      {"query_cpu_cuda_parity", query_cpu_cuda_parity},
+      {"path_tracer_cpu_cuda_parity", path_tracer_cpu_cuda_parity},
+#endif
       {"boundary_eval_face_uv_returns_correct_point_and_weight", boundary_eval_face_uv_returns_correct_point_and_weight},
       {"boundary_sampling_preserves_area_weights_for_equal_area_box_faces", boundary_sampling_preserves_area_weights_for_equal_area_box_faces},
       {"conditioned_sampling_biases_toward_near_faces_and_keeps_pdf_positive", conditioned_sampling_biases_toward_near_faces_and_keeps_pdf_positive},

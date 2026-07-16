@@ -4,6 +4,7 @@
 #include <vector>
 
 #include "boundary_transport_elasticity/cache/boundary_cache.h"
+#include "boundary_transport_elasticity/core/backend.h"
 #include "boundary_transport_elasticity/core/material.h"
 #include "boundary_transport_elasticity/core/tensors.h"
 #include "boundary_transport_elasticity/geometry/boundary_sampler.h"
@@ -29,13 +30,33 @@ struct FieldQueryOptions {
   uint64_t seed = 1;
   int sample_buffer_size = 4096;
   double min_boundary_clearance = 1.0e-4;
+  ComputeBackend backend = ComputeBackend::kAuto;
 };
 
+// Dispatches to the CPU or CUDA driver according to options.backend.
 std::vector<QueryOutput> query_fields_monte_carlo(
     const std::vector<Vec3>& queries,
     const BoundaryResponseCache& cache,
     const BoundarySampler& sampler,
     Material mat,
     const FieldQueryOptions& options);
+
+// CPU reference driver (serial / OpenMP). Always available.
+std::vector<QueryOutput> query_fields_monte_carlo_cpu(
+    const std::vector<Vec3>& queries,
+    const BoundaryResponseCache& cache,
+    const BoundarySampler& sampler,
+    Material mat,
+    const FieldQueryOptions& options);
+
+#if defined(BTE_WITH_CUDA)
+// CUDA driver. Only linked when the library is built with CUDA support.
+std::vector<QueryOutput> query_fields_monte_carlo_cuda(
+    const std::vector<Vec3>& queries,
+    const BoundaryResponseCache& cache,
+    const BoundarySampler& sampler,
+    Material mat,
+    const FieldQueryOptions& options);
+#endif
 
 }  // namespace bte
