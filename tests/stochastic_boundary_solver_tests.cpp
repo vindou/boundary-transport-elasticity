@@ -220,4 +220,65 @@ void solver_detects_pure_neumann_and_handles_the_rigid_nullspace() {
   require(threw, "Pure Neumann with rigid handling disabled must fail loudly");
 }
 
+
+// Tensile block against the EXACT uniform-stress solution, on geometry WITH CORNERS.
+//
+// A self-equilibrated tension (+sigma0 on x=+1, -sigma0 on x=-1, all other faces
+// traction free) is a PURE NEUMANN problem, so it needs no Dirichlet data and is
+// solvable by the current formulation. Its exact solution is a uniform uniaxial
+// stress, sigma = diag(sigma0, 0, 0), with the affine displacement
+//     u = (sigma0/E) * (x, -nu*y, -nu*z)
+// which is already rigid-free on a centred box (pure strain, zero mean).
+//
+// This is the case that a scalar omega = 1/c could NOT solve: a cube's edges and
+// corners have c != 1/2, and a single omega tuned for c = 1/2 diverges there
+// (measured rho = 4.41). It passes only because of the Jacobi preconditioner
+// P_i = L_ii^{-1}, which recovers c(y_i) numerically at every node.
+void tensile_block_matches_uniform_stress_solution() {
+  const Material mat{1.0, 0.3};
+  const double s0 = 0.01;
+
+  // Faces of make_box_boundary: 0:z_min 1:z_max 2:x_min 3:x_max 4:y_min 5:y_max.
+  BoundaryCondition free_bc;
+  free_bc.bc_type = kBoundaryConditionNeumann;
+  BoundaryRepresentation rep = make_box_boundary(Vec3(-1, -1, -1), Vec3(1, 1, 1), free_bc);
+  // t = sigma * n with sigma = diag(s0,0,0): +s0*e_x on x=+1, -s0*e_x on x=-1, 0 elsewhere.
+  BoundaryCondition xmin_bc = free_bc;
+  xmin_bc.prescribed_t = Vec3(-s0, 0.0, 0.0);
+  BoundaryCondition xmax_bc = free_bc;
+  xmax_bc.prescribed_t = Vec3(s0, 0.0, 0.0);
+  rep.faces[2]->set_boundary_condition(xmin_bc);
+  rep.faces[3]->set_boundary_condition(xmax_bc);
+
+  const BoundarySampler sampler(std::move(rep));
+  const BoundaryResponseCache cache =
+      BoundaryResponseCache::initialize_from_stratified(sampler, 1500, 4242u);
+
+  StochasticTransportOptions opt;
+  opt.iterations = 200;
+  opt.tolerance = 1.0e-10;
+  opt.backend = ComputeBackend::kCpu;
+  const auto res = solve_stochastic_boundary_transport_cpu(sampler, cache, mat, opt);
+
+  // Without the preconditioner this operator has rho = 4.41 and blows up.
+  require(!res.divergent,
+          "The cornered box must not be divergent once L_ii^{-1} supplies c at corners");
+  require(res.spectral_radius < 1.05,
+          "Preconditioned box spectral radius must be ~1 (the rigid mode), got " +
+              std::to_string(res.spectral_radius));
+
+  // Exact interior solution.
+  const double exx = s0 / mat.E;
+  const double eyy = -mat.nu * s0 / mat.E;
+  const auto& nodes = res.cache.entries();
+  for (const Vec3& x : {Vec3(0.0, 0.0, 0.0), Vec3(0.3, -0.2, 0.1), Vec3(-0.25, 0.15, -0.3)}) {
+    const Vec3 u = query_u(nodes, x, mat);
+    const Vec3 exact(exx * x.x, eyy * x.y, eyy * x.z);
+    const double scale = s0 / mat.E;  // the natural displacement scale
+    require(norm(u - exact) < 0.30 * scale,
+            "Tensile block displacement must match the uniform-stress solution "
+            "(err " + std::to_string(norm(u - exact) / scale) + " of scale)");
+  }
+}
+
 }  // namespace bte::test

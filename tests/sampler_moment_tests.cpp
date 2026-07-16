@@ -7,7 +7,9 @@
 #include <cmath>
 #include <vector>
 
+#include "boundary_transport_elasticity/core/material.h"
 #include "boundary_transport_elasticity/geometry/analytic_surfaces.h"
+#include "boundary_transport_elasticity/kernels/kelvin.h"
 #include "boundary_transport_elasticity/geometry/boundary_sampler.h"
 #include "tests/test_utils.h"
 
@@ -114,6 +116,47 @@ void sampler_pdf_matches_sampling_jacobian() {
       }
     }
   }
+}
+
+
+// Every geometry constructor must produce OUTWARD normals. The Kelvin identity is the
+// tool: int_Gamma T(x,y,n_y) dS_y = -I for interior x. If the normals point INWARD the
+// sign flips to +I, and every double-layer term in every solve is negated.
+//
+// v1's make_box_boundary had cross(axis_u, axis_v) inward on ALL SIX faces. Nothing
+// caught it: the area/weight tests are blind to the normal's sign, and the invariant
+// test builds its box by hand instead of via the constructor. This test goes through
+// the CONSTRUCTOR and the SAMPLER, which is the only way to catch it.
+void geometry_constructors_produce_outward_normals() {
+  const Material mat{1.0, 0.3};
+  BoundaryCondition bc;
+
+  auto int_T = [&](const BoundarySampler& s, Vec3 x_interior) {
+    Mat3 acc;
+    // Stratified samples carry their quadrature weight directly.
+    for (const BoundarySample& b : s.generate_stratified_sample_buffer(1u, 20000)) {
+      acc += b.weight * kelvin_T(x_interior, b.y, b.normal, mat);
+    }
+    return acc;
+  };
+
+  const Mat3 minus_I = -1.0 * Mat3::identity();
+
+  const BoundarySampler box(make_box_boundary(Vec3(-1, -1, -1), Vec3(1, 1, 1), bc));
+  require_close(int_T(box, Vec3(0.1, -0.2, 0.15)), minus_I, 2.0e-3,
+                "make_box_boundary must produce OUTWARD normals (int T dS = -I, not +I)");
+
+  const BoundarySampler shell(make_spherical_shell_boundary(Vec3(), 0.5, 1.0, bc, bc));
+  require_close(int_T(shell, Vec3(0.75, 0.0, 0.0)), minus_I, 3.0e-3,
+                "make_spherical_shell_boundary must produce OUTWARD-of-solid normals "
+                "(the inner wall's normal points toward the centre)");
+
+  BoundaryRepresentation ball;
+  ball.faces.push_back(std::make_shared<SphereFace>(
+      0, Vec3(), 1.0, Vec2(0.0, 0.0), Vec2(2.0 * M_PI, M_PI), bc));
+  const BoundarySampler sphere(std::move(ball));
+  require_close(int_T(sphere, Vec3(0.1, -0.2, 0.15)), minus_I, 2.0e-3,
+                "A solid sphere's normals must point outward");
 }
 
 }  // namespace bte::test

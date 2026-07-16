@@ -130,6 +130,7 @@ void transport_operator_annihilates_rigid_translation();
 void solver_flags_iid_nodes_divergent_and_stratified_nodes_convergent();
 void stochastic_solver_recovers_spherical_shell();
 void solver_detects_pure_neumann_and_handles_the_rigid_nullspace();
+void tensile_block_matches_uniform_stress_solution();
 void boundary_path_tracer_produces_finite_response();
 void boundary_path_tracer_cache_termination_reduces_variance();
 void throughput_clamping_is_off_by_default_and_reported_when_on();
@@ -158,6 +159,7 @@ void sampler_reproduces_sphere_area_moments();
 void sampler_reproduces_box_area_moments();
 void sampler_covers_every_box_face();
 void sampler_pdf_matches_sampling_jacobian();
+void geometry_constructors_produce_outward_normals();
 
 #if defined(BTE_WITH_CUDA)
 // Solver-level CPU/GPU parity (tests/backend_parity_tests.cpp).
@@ -186,6 +188,7 @@ int main() {
       {"sampler_reproduces_box_area_moments", sampler_reproduces_box_area_moments},
       {"sampler_covers_every_box_face", sampler_covers_every_box_face},
       {"sampler_pdf_matches_sampling_jacobian", sampler_pdf_matches_sampling_jacobian},
+      {"geometry_constructors_produce_outward_normals", geometry_constructors_produce_outward_normals},
 #if defined(BTE_WITH_CUDA)
       {"cpu_cuda_match", cpu_cuda_match},
       {"transport_cpu_cuda_parity", transport_cpu_cuda_parity},
@@ -204,6 +207,7 @@ int main() {
       {"solver_flags_iid_nodes_divergent_and_stratified_nodes_convergent", solver_flags_iid_nodes_divergent_and_stratified_nodes_convergent},
       {"stochastic_solver_recovers_spherical_shell", stochastic_solver_recovers_spherical_shell},
       {"solver_detects_pure_neumann_and_handles_the_rigid_nullspace", solver_detects_pure_neumann_and_handles_the_rigid_nullspace},
+      {"tensile_block_matches_uniform_stress_solution", tensile_block_matches_uniform_stress_solution},
       {"boundary_path_tracer_produces_finite_response", boundary_path_tracer_produces_finite_response},
       {"boundary_path_tracer_cache_termination_reduces_variance", boundary_path_tracer_cache_termination_reduces_variance},
       {"throughput_clamping_is_off_by_default_and_reported_when_on", throughput_clamping_is_off_by_default_and_reported_when_on},

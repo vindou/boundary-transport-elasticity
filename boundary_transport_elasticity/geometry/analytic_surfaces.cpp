@@ -243,12 +243,21 @@ BoundaryRepresentation make_box_boundary(Vec3 min_corner, Vec3 max_corner, Bound
   const Vec3 dy(0.0, max_corner.y - min_corner.y, 0.0);
   const Vec3 dz(0.0, 0.0, max_corner.z - min_corner.z);
 
-  out.faces.push_back(std::make_shared<PlaneFace>(0, "face_0", Vec3(min_corner.x, min_corner.y, min_corner.z), dx, dy, Vec2(0.0, 0.0), Vec2(1.0, 1.0), bc));
-  out.faces.push_back(std::make_shared<PlaneFace>(1, "face_1", Vec3(min_corner.x, min_corner.y, max_corner.z), dy, dx, Vec2(0.0, 0.0), Vec2(1.0, 1.0), bc));
-  out.faces.push_back(std::make_shared<PlaneFace>(2, "face_2", Vec3(min_corner.x, min_corner.y, min_corner.z), dy, dz, Vec2(0.0, 0.0), Vec2(1.0, 1.0), bc));
-  out.faces.push_back(std::make_shared<PlaneFace>(3, "face_3", Vec3(max_corner.x, min_corner.y, min_corner.z), dz, dy, Vec2(0.0, 0.0), Vec2(1.0, 1.0), bc));
-  out.faces.push_back(std::make_shared<PlaneFace>(4, "face_4", Vec3(min_corner.x, min_corner.y, min_corner.z), dz, dx, Vec2(0.0, 0.0), Vec2(1.0, 1.0), bc));
-  out.faces.push_back(std::make_shared<PlaneFace>(5, "face_5", Vec3(min_corner.x, max_corner.y, min_corner.z), dx, dz, Vec2(0.0, 0.0), Vec2(1.0, 1.0), bc));
+  // The face normal is cross(axis_u, axis_v), and it MUST point out of the solid.
+  // v1 had the (u, v) pair swapped on all six faces, so every box normal pointed
+  // INWARD: int_Gamma T dS came out as +I instead of -I, flipping the sign of the
+  // double layer for every box problem. It went unnoticed because the area/weight
+  // tests are blind to the normal's sign. Pinned now by
+  // geometry_constructors_produce_outward_normals.
+  //
+  //   dx x dy = +z    dy x dz = +x    dz x dx = +y   (and the swaps negate these)
+  // Face names are left as the generated face_N so existing selectors/configs keep working.
+  out.faces.push_back(std::make_shared<PlaneFace>(0, "face_0", Vec3(min_corner.x, min_corner.y, min_corner.z), dy, dx, Vec2(0.0, 0.0), Vec2(1.0, 1.0), bc));  // -z
+  out.faces.push_back(std::make_shared<PlaneFace>(1, "face_1", Vec3(min_corner.x, min_corner.y, max_corner.z), dx, dy, Vec2(0.0, 0.0), Vec2(1.0, 1.0), bc));  // +z
+  out.faces.push_back(std::make_shared<PlaneFace>(2, "face_2", Vec3(min_corner.x, min_corner.y, min_corner.z), dz, dy, Vec2(0.0, 0.0), Vec2(1.0, 1.0), bc));  // -x
+  out.faces.push_back(std::make_shared<PlaneFace>(3, "face_3", Vec3(max_corner.x, min_corner.y, min_corner.z), dy, dz, Vec2(0.0, 0.0), Vec2(1.0, 1.0), bc));  // +x
+  out.faces.push_back(std::make_shared<PlaneFace>(4, "face_4", Vec3(min_corner.x, min_corner.y, min_corner.z), dx, dz, Vec2(0.0, 0.0), Vec2(1.0, 1.0), bc));  // -y
+  out.faces.push_back(std::make_shared<PlaneFace>(5, "face_5", Vec3(min_corner.x, max_corner.y, min_corner.z), dz, dx, Vec2(0.0, 0.0), Vec2(1.0, 1.0), bc));  // +y
   return out;
 }
 
